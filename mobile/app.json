@@ -1,0 +1,63 @@
+{
+  "expo": {
+    "name": "CM Tools AI Pro",
+    "slug": "cm-tools-ai-pro",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "scheme": "cmtoolsaipro",
+    "icon": "./assets/logo-ph.png",
+    "splash": {
+      "image": "./assets/logo-ph.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#060913"
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "name": "CM Tools AI Pro",
+      "shortName": "CM Tools AI",
+      "themeColor": "#060913",
+      "backgroundColor": "#060913"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.cmtools.aipro",
+      "buildNumber": "1",
+      "usesAppleSignIn": true,
+      "infoPlist": {
+        "NSPhotoLibraryUsageDescription": "ត្រូវការសិទ្ធិចូលប្រើរូបភាព និងវីដេអូ ដើម្បីជ្រើសរើសវីដេអូសម្រាប់បញ្ចូលសម្លេងខ្មែរ។",
+        "NSPhotoLibraryAddUsageDescription": "ត្រូវការសិទ្ធិរក្សាទុកវីដេអូ HD ដែលបានបញ្ចូលសម្លេងខ្មែររួចទៅក្នុង Gallery។",
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "com.cmtools.aipro",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/logo-ph.png",
+        "backgroundColor": "#060913"
+      },
+      "permissions": [
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "អនុញ្ញាតឱ្យ CM Tools AI Pro ជ្រើសរើសវីដេអូពី Gallery។"
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "អនុញ្ញាតឱ្យរក្សាទុកវីដេអូបញ្ចូលសម្លេងខ្មែរទៅ Gallery។",
+          "savePhotosPermission": "អនុញ្ញាតឱ្យរក្សាទុកវីដេអូបញ្ចូលសម្លេងខ្មែរទៅ Gallery។"
+        }
+      ]
+    ]
+  }
+}
