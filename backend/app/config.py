@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     ADMIN_SECRET: str = "cm-admin-secret-2026"
     DEVICE_PEPPER: str = "cm-device-pepper-change-in-prod"
     CORS_ORIGINS: str = "http://localhost:8081,http://127.0.0.1:8081"
+    DATABASE_URL: str = ""
 
     GEMINI_API_KEY: str = ""
     ELEVENLABS_API_KEY: str = ""

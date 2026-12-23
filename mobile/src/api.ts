@@ -57,13 +57,32 @@ class ApiClient {
     };
   }
 
+  private async readJsonSafe(res: Response): Promise<Record<string, any> | null> {
+    const text = await res.text();
+    if (!text || !text.trim()) return null;
+    try {
+      return JSON.parse(text) as Record<string, any>;
+    } catch {
+      return null;
+    }
+  }
+
+  private async fetchWithWakeup(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    const res = await fetch(input, init);
+    if (res.status === 502 || res.status === 503 || res.status === 504) {
+      await new Promise((r) => setTimeout(r, 2500));
+      return fetch(input, init);
+    }
+    return res;
+  }
+
   async socialSignIn(
     email: string,
     name: string,
     provider: 'google' | 'apple' = 'google',
     googleAccessToken: string = '',
   ): Promise<{ access_token: string; user: UserProfile; license: LicenseInfo }> {
-    const res = await fetch(`${this.baseUrl}/api/auth/social`, {
+    const res = await this.fetchWithWakeup(`${this.baseUrl}/api/auth/social`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -73,10 +92,16 @@ class ApiClient {
         google_access_token: googleAccessToken,
       }),
     });
-    if (!res.ok) throw new Error((await res.json()).detail || 'Sign in failed');
-    const data = await res.json();
+    const data = await this.readJsonSafe(res);
+    if (!res.ok) {
+      const detail = typeof data?.detail === 'string' ? data.detail : data?.message;
+      throw new Error(detail || `មិនអាចភ្ជាប់ Server បានទេ (HTTP ${res.status}) — សូមសាកល្បងម្តងទៀត`);
+    }
+    if (!data || !data.access_token) {
+      throw new Error('Server កំពុងដំណើរការឡើងវិញ សូមរង់ចាំ ១០ វិនាទី រួចចុចម្តងទៀត');
+    }
     this.token = data.access_token;
-    return data;
+    return data as { access_token: string; user: UserProfile; license: LicenseInfo };
   }
 
   getToken() {
@@ -84,10 +109,10 @@ class ApiClient {
   }
 
   async listSavedAccounts(): Promise<Array<UserProfile & { unlocked?: boolean; remaining_label?: string }>> {
-    const res = await fetch(`${this.baseUrl}/api/auth/accounts`);
+    const res = await this.fetchWithWakeup(`${this.baseUrl}/api/auth/accounts`);
     if (!res.ok) return [];
-    const data = await res.json();
-    return data.accounts || [];
+    const data = await this.readJsonSafe(res);
+    return (data?.accounts as Array<UserProfile & { unlocked?: boolean; remaining_label?: string }>) || [];
   }
 
   async deleteSavedAccount(email: string): Promise<void> {

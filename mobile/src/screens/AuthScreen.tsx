@@ -58,20 +58,6 @@ export const AuthScreen: React.FC<Props> = ({ onSignedIn }) => {
 
   useEffect(() => {
     api.setBaseUrl(serverUrl);
-    api.listSavedAccounts().then((serverAccs) => {
-      if (serverAccs.length > 0) {
-        setSavedGmails((prev) => {
-          const map = new Map<string, UserProfile>();
-          for (const a of [...serverAccs, ...prev]) {
-            if (a.email && !map.has(a.email)) map.set(a.email, a);
-          }
-          const merged = Array.from(map.values()).slice(0, 8);
-          persistSavedList(merged);
-          return merged;
-        });
-      }
-    }).catch(() => {});
-
     if (Platform.OS !== 'web') {
       const path = `${FileSystem.documentDirectory}cm_saved_gmails.json`;
       FileSystem.getInfoAsync(path).then((info) => {

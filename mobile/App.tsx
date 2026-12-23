@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Platform, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Platform, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import * as FileSystem from 'expo-file-system';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -84,6 +84,7 @@ export default function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [license, setLicense] = useState<LicenseInfo | null>(null);
   const [sessionReady, setSessionReady] = useState(false);
+  const [waitingWorker, setWaitingWorker] = useState<ServiceWorker | null>(null);
 
   useEffect(() => {
     if (fontsLoaded) applyGlobalKhmerFont();
@@ -106,9 +107,35 @@ export default function App() {
         `;
         document.head.appendChild(style);
       }
-      // Register PWA manifest & Service Worker on production web
+      // Register PWA manifest & Service Worker on production web with auto-update check
       if ('serviceWorker' in navigator && !window.location.origin.includes('localhost:8081')) {
-        navigator.serviceWorker.register('/sw.js').catch(() => {});
+        navigator.serviceWorker
+          .register('/sw.js')
+          .then((reg) => {
+            if (reg.waiting) setWaitingWorker(reg.waiting);
+            reg.addEventListener('updatefound', () => {
+              const nw = reg.installing;
+              if (!nw) return;
+              nw.addEventListener('statechange', () => {
+                if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+                  setWaitingWorker(nw);
+                }
+              });
+            });
+            reg.update().catch(() => {});
+            document.addEventListener('visibilitychange', () => {
+              if (document.visibilityState === 'visible') reg.update().catch(() => {});
+            });
+          })
+          .catch(() => {});
+
+        let refreshing = false;
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+          if (!refreshing) {
+            refreshing = true;
+            window.location.reload();
+          }
+        });
       }
     }
   }, [fontsLoaded]);
@@ -174,6 +201,35 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <StatusBar style="light" />
+      {waitingWorker && Platform.OS === 'web' && (
+        <View
+          style={{
+            backgroundColor: '#0E2439',
+            borderBottomWidth: 1,
+            borderBottomColor: COLORS.cyan,
+            paddingHorizontal: 14,
+            paddingVertical: 10,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+          }}
+        >
+          <Text style={{ color: '#FFF', fontSize: 13, fontWeight: '600', flex: 1 }}>
+            មាន Version ថ្មីរបស់ CM Tools AI Pro!
+          </Text>
+          <TouchableOpacity
+            onPress={() => waitingWorker.postMessage({ type: 'SKIP_WAITING' })}
+            style={{
+              backgroundColor: COLORS.cyan,
+              paddingHorizontal: 12,
+              paddingVertical: 6,
+              borderRadius: 8,
+            }}
+          >
+            <Text style={{ color: '#060913', fontSize: 12, fontWeight: '700' }}>Update ឥឡូវនេះ</Text>
+          </TouchableOpacity>
+        </View>
+      )}
       {!user ? (
         <AuthScreen
           onSignedIn={async (u) => {

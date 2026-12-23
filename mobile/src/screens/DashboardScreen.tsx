@@ -282,9 +282,19 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
       Alert.alert('ត្រូវការវីដេអូ', 'សូមបញ្ចូលវីដេអូជាមុនសិន');
       return;
     }
+    if (pastedScript.trim()) {
+      setWaitingGeminiWeb(false);
+      await handleStartDubbing(selectedItem, pastedScript.trim());
+      return;
+    }
     if (sourceMode === 'srt_translate' && !srtFile) {
       Alert.alert('ត្រូវការ File SRT', 'សូមជ្រើសរើស File .SRT ជាមុនសិន');
       return;
+    }
+    // Open Gemini tab synchronously inside user click gesture so mobile browsers don't block it
+    let popup: Window | null = null;
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      popup = window.open('https://gemini.google.com/app', '_blank');
     }
     setPreparingPrompt(true);
     try {
@@ -295,21 +305,21 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
         srtFile?.srt_id,
         customPrompt,
       );
-      await Clipboard.setStringAsync(prep.prompt);
+      try {
+        await Clipboard.setStringAsync(prep.prompt);
+      } catch {}
       setWaitingGeminiWeb(true);
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
-        const w = 540;
-        const h = Math.min(900, window.screen.availHeight - 60);
-        const left = Math.max(0, window.screen.availWidth - w - 20);
-        window.open(
-          'https://gemini.google.com/app',
-          'CMToolsGemini',
-          `width=${w},height=${h},left=${left},top=30,resizable=yes,scrollbars=yes`,
-        );
+        if (popup && !popup.closed) {
+          popup.location.href = 'https://gemini.google.com/app';
+        } else {
+          window.open('https://gemini.google.com/app', '_blank');
+        }
       } else {
         await Linking.openURL('https://gemini.google.com/app');
       }
     } catch (e) {
+      if (popup && !popup.closed) popup.close();
       Alert.alert('មិនអាចរៀបចំ Prompt បានទេ', (e as Error).message);
     } finally {
       setPreparingPrompt(false);
@@ -513,14 +523,15 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
             <View style={styles.playerRow}>
               {Platform.OS === 'web' ? (
                 <video
+                  key={activeSourceUri}
                   ref={webVideoRef}
                   src={activeSourceUri}
-                  preload="auto"
+                  preload="metadata"
                   controls
                   playsInline
-                  onLoadedMetadata={(e) => {
+                  onLoadedData={(e) => {
                     if (e.currentTarget.duration > 2 && e.currentTarget.currentTime < 0.2) {
-                      e.currentTarget.currentTime = 1.5;
+                      e.currentTarget.currentTime = 1.0;
                     }
                   }}
                   onPlay={() => setIsPlaying(true)}
@@ -701,19 +712,50 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
           )}
 
           <TouchableOpacity activeOpacity={0.85} onPress={handleOpenGeminiWeb} disabled={preparingPrompt}>
-            <LinearGradient colors={COLORS.gradientPrimary} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.geminiWebBtn}>
+            <LinearGradient
+              colors={pastedScript.trim() ? COLORS.gradientEmerald : COLORS.gradientPrimary}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={styles.geminiWebBtn}
+            >
               {preparingPrompt ? (
                 <ActivityIndicator color="#FFF" />
               ) : (
                 <>
-                  <Sparkles size={17} color="#FFF" />
+                  {pastedScript.trim() ? <Rocket size={17} color="#FFF" /> : <Sparkles size={17} color="#FFF" />}
                   <Text style={styles.geminiWebBtnText}>
-                    {waitingGeminiWeb ? 'កំពុងរង់ចាំ Script ពី Gemini (Auto-Clipboard)...' : 'ចម្លង Prompt & បើក Gemini Web'}
+                    {pastedScript.trim()
+                      ? 'ចាប់ផ្តើមបញ្ចូលសម្លេងខ្មែរ (តាម Script)'
+                      : waitingGeminiWeb
+                        ? 'កំពុងរង់ចាំ Script ពី Gemini — ចុចម្តងទៀតដើម្បីបើក Gemini'
+                        : 'ចម្លង Prompt & បើក Gemini Web'}
                   </Text>
                 </>
               )}
             </LinearGradient>
           </TouchableOpacity>
+
+          {waitingGeminiWeb && Platform.OS === 'web' && (
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={() => {
+                if (typeof window !== 'undefined') window.open('https://gemini.google.com/app', '_blank');
+              }}
+              style={{
+                alignSelf: 'center',
+                paddingVertical: 6,
+                paddingHorizontal: 14,
+                borderRadius: 8,
+                backgroundColor: '#13203A',
+                borderWidth: 1,
+                borderColor: COLORS.cyan,
+              }}
+            >
+              <Text style={{ color: COLORS.cyan, fontSize: 12, fontWeight: '600' }}>
+                បើមិនទាន់លោតផ្ទាំង Gemini? ចុចបើក Gemini Web ទីនេះ ↗
+              </Text>
+            </TouchableOpacity>
+          )}
 
           <TextInput
             value={pastedScript}
@@ -728,31 +770,6 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
             placeholderTextColor={COLORS.textMuted}
             style={[styles.promptInput, { minHeight: 72 }]}
           />
-
-          {selectedItem && (
-            <TouchableOpacity
-              activeOpacity={0.85}
-              onPress={async () => {
-                let script = pastedScript.trim();
-                if (!script && waitingGeminiWeb) {
-                  try {
-                    script =
-                      Platform.OS === 'web' && navigator.clipboard?.readText
-                        ? (await navigator.clipboard.readText()).trim()
-                        : (await Clipboard.getStringAsync()).trim();
-                    if (script) setPastedScript(script);
-                  } catch {}
-                }
-                setWaitingGeminiWeb(false);
-                await handleStartDubbing(selectedItem, script);
-              }}
-            >
-              <LinearGradient colors={COLORS.gradientEmerald} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.quickRunBtn}>
-                <Rocket size={17} color="#FFF" />
-                <Text style={styles.quickRunText}>🚀 ចាប់ផ្តើមបញ្ចូលសម្លេងខ្មែរ (តាម Script ខាងលើ)</Text>
-              </LinearGradient>
-            </TouchableOpacity>
-          )}
         </View>
 
         {/* Empty State OR Video Queue Cards */}
@@ -829,8 +846,21 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
                   </View>
                 ) : (
                   <TouchableOpacity
-                    style={styles.playStartBtn}
-                    onPress={() => (item.status === 'running' && item.job_id ? setModalJobId(item.job_id) : handleStartDubbing(item))}
+                    style={[styles.playStartBtn, !pastedScript.trim() && item.status !== 'running' && { opacity: 0.45 }]}
+                    onPress={() => {
+                      if (item.status === 'running' && item.job_id) {
+                        setModalJobId(item.job_id);
+                        return;
+                      }
+                      if (!pastedScript.trim()) {
+                        Alert.alert(
+                          'ត្រូវការ Script ពី Gemini ជាមុន',
+                          'សូមចុចប៊ូតុង "ចម្លង Prompt & បើក Gemini Web" ខាងលើដើម្បីយក Script (M)/(F) មកដាក់ជាមុនសិន។',
+                        );
+                        return;
+                      }
+                      handleStartDubbing(item);
+                    }}
                   >
                     <Play size={16} color="#FFF" />
                   </TouchableOpacity>

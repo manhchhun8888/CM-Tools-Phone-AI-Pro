@@ -12,7 +12,9 @@ if (!fs.existsSync(dist)) {
 
 fs.mkdirSync(iconsDir, { recursive: true });
 fs.copyFileSync(path.join(root, 'public', 'manifest.json'), path.join(dist, 'manifest.json'));
-fs.copyFileSync(path.join(root, 'public', 'sw.js'), path.join(dist, 'sw.js'));
+const swSrc = fs.readFileSync(path.join(root, 'public', 'sw.js'), 'utf8');
+const buildId = String(Date.now());
+fs.writeFileSync(path.join(dist, 'sw.js'), swSrc.replace('__BUILD_ID__', buildId), 'utf8');
 if (fs.existsSync(path.join(root, 'public', '_redirects'))) {
   fs.copyFileSync(path.join(root, 'public', '_redirects'), path.join(dist, '_redirects'));
 }
