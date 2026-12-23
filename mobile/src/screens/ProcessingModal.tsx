@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import { CheckCircle2, Sparkles, Users, X } from 'lucide-react-native';
@@ -27,9 +27,32 @@ const formatDuration = (sec: number) => {
 };
 
 export const ProcessingModal: React.FC<Props> = ({ visible, item, onClose, onCancel }) => {
+  const serverPct = item?.progress || 0;
+  const [displayPct, setDisplayPct] = useState(serverPct);
+
+  useEffect(() => {
+    if (!visible || !item) return;
+    if (serverPct >= 100 || item.status === 'completed') {
+      setDisplayPct(100);
+      return;
+    }
+    if (serverPct === 0) {
+      setDisplayPct(0);
+      return;
+    }
+    if (displayPct < serverPct) {
+      const t = setTimeout(() => setDisplayPct((p) => Math.min(serverPct, p + 1)), 45);
+      return () => clearTimeout(t);
+    }
+    if (item.status === 'running' && displayPct < Math.min(98, serverPct + 6)) {
+      const t = setTimeout(() => setDisplayPct((p) => p + 1), 1600);
+      return () => clearTimeout(t);
+    }
+  }, [visible, item?.status, serverPct, displayPct]);
+
   if (!item) return null;
 
-  const pct = item.progress || 0;
+  const pct = displayPct;
   const radius = 64;
   const circumference = 2 * Math.PI * radius;
   const strokeDashoffset = circumference - (circumference * pct) / 100;

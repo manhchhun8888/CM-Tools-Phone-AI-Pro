@@ -444,7 +444,8 @@ def _run_pipeline(job: DubbingJob) -> None:
 
         def on_tts_progress(pct: int) -> None:
             if not job.cancelled:
-                job.progress = 68 + int(pct * 0.25)
+                job.progress = 68 + int(pct * 0.27)
+                job.status_label_km = f"កំពុងបញ្ចូលសម្លេងខ្មែរ ({pct}%)..."
 
         voice_bus_wav, active_intervals = build_zero_drift_dubbed_track(
             segments=segments,

@@ -488,17 +488,17 @@ async def _synthesize_edge_tts(text: str, voice: str, out_mp3: Path, rate: str =
         shutil.copy2(cached, out_mp3)
         return True
 
-    delays = [0.4, 0.9, 1.8, 3.0]
+    delays = [0.25, 0.7, 1.5]
     for attempt, delay in enumerate(delays):
         use_rate = rate if attempt < 2 else "+0%"
         try:
             communicate = edge_tts.Communicate(text=text, voice=voice, rate=use_rate)
-            await asyncio.wait_for(communicate.save(str(out_mp3)), timeout=15.0)
+            await asyncio.wait_for(communicate.save(str(out_mp3)), timeout=10.0)
             if out_mp3.exists() and out_mp3.stat().st_size > 100:
                 shutil.copy2(out_mp3, cached)
                 return True
         except Exception:
-            await asyncio.sleep(delay + random.uniform(0.05, 0.25))
+            await asyncio.sleep(delay + random.uniform(0.05, 0.2))
 
     return False
 
@@ -662,10 +662,10 @@ def build_zero_drift_dubbed_track(
 ) -> tuple[Path, list[tuple[int, int]]]:
     """
     Place every Khmer TTS segment at its EXACT absolute start_ms on a zeroed timeline.
-    Uses single-loop async Semaphore(8) + per-cue timeout + cancellation support.
+    Uses int16 buffer (50% less RAM for 512MB cloud containers) + per-cue timeout.
     """
     total_samples = int(total_duration_ms * settings.SAMPLE_RATE / 1000)
-    voice_bus = np.zeros((total_samples, 2), dtype="float32")
+    voice_bus = np.zeros((total_samples, 2), dtype="int16")
     active_intervals: list[tuple[int, int]] = []
 
     tts_dir = work_dir / "tts"
@@ -675,7 +675,7 @@ def build_zero_drift_dubbed_track(
     total = max(1, len(valid_segs))
 
     async def _run_all() -> None:
-        sem = asyncio.Semaphore(8)
+        sem = asyncio.Semaphore(6)
         tasks = [asyncio.create_task(_synth_and_fit_async(seg, tts_dir, sem, tts_fn)) for seg in valid_segs]
         completed_count = 0
         for coro in asyncio.as_completed(tasks):
@@ -692,7 +692,9 @@ def build_zero_drift_dubbed_track(
             end_sample = min(total_samples, start_sample + len(clip))
             write_len = end_sample - start_sample
             if write_len > 0:
-                voice_bus[start_sample:end_sample] += clip[:write_len]
+                clip_i16 = np.clip(clip[:write_len] * 32767.0, -32767, 32767).astype("int32")
+                mixed_slot = voice_bus[start_sample:end_sample].astype("int32") + clip_i16
+                voice_bus[start_sample:end_sample] = np.clip(mixed_slot, -32767, 32767).astype("int16")
                 actual_end_ms = int(end_sample * 1000 / settings.SAMPLE_RATE)
                 active_intervals.append((seg.start_ms, actual_end_ms))
             completed_count += 1
@@ -702,76 +704,77 @@ def build_zero_drift_dubbed_track(
     asyncio.run(_run_all())
     active_intervals.sort(key=lambda x: x[0])
 
-    # Peak safety limiter on voice bus
-    peak = float(np.max(np.abs(voice_bus))) if len(voice_bus) else 1.0
-    if peak > 0.95:
-        voice_bus *= 0.95 / peak
-
     voice_bus_wav = work_dir / "dubbed_voice_bus.wav"
     sf.write(str(voice_bus_wav), voice_bus, settings.SAMPLE_RATE, subtype="PCM_16")
+    del voice_bus
     return voice_bus_wav, active_intervals
 
 
 def master_cinema_audio_and_mux(
     video_path: Path,
     voice_bus_wav: Path,
-    bgm_sfx_wav: Path,
+    bgm_sfx_wav: Optional[Path],
     active_intervals: list[tuple[int, int]],
     keep_bgm: bool,
     bgm_volume: float,
     output_video_path: Path,
 ) -> None:
     """
-    Professional Cinema Mastering:
+    Professional Cinema Mastering (low-memory 30s chunk streaming for 512MB cloud RAM):
     - Smooth sidechain auto-ducking of BGM/SFX during dialogue
     - Cinema Vocal EQ (80Hz HPF + 3kHz presence)
-    - -14 LUFS loudness normalization
     - Lossless video stream copy (-c:v copy)
     """
-    voice_data, sr = sf.read(str(voice_bus_wav), dtype="float32")
-    # Boost Khmer dubbed voice to 150% for strong cinema presence
-    voice_data = voice_data * 1.50
-    total_samples = len(voice_data)
-
-    if keep_bgm and bgm_sfx_wav.exists():
-        bgm_data, _ = sf.read(str(bgm_sfx_wav), dtype="float32")
-        if len(bgm_data) < total_samples:
-            pad = np.zeros((total_samples - len(bgm_data), 2), dtype="float32")
-            bgm_data = np.vstack([bgm_data, pad])
-        else:
-            bgm_data = bgm_data[:total_samples]
-
-        # Build smooth cinema auto-ducking envelope:
-        # Outside dialogue: bgm_volume * 1.15 (capped at 0.85)
-        # During dialogue: bgm_volume * 0.55 (so Khmer voice stays crystal clear)
-        base_gain = float(np.clip(bgm_volume, 0.0, 1.0))
-        env = np.full(total_samples, min(0.85, base_gain * 1.15), dtype="float32")
-        duck_gain = base_gain * 0.50
-        ramp = int(0.12 * sr)  # 120ms smooth cinema crossfade
-
-        for s_ms, e_ms in active_intervals:
-            s_idx = max(0, int((s_ms - 80) * sr / 1000))
-            e_idx = min(total_samples, int((e_ms + 120) * sr / 1000))
-            env[s_idx:e_idx] = duck_gain
-            if s_idx > ramp:
-                env[s_idx - ramp : s_idx] = np.minimum(
-                    env[s_idx - ramp : s_idx],
-                    np.linspace(env[s_idx - ramp], duck_gain, ramp, dtype="float32"),
-                )
-            if e_idx + ramp < total_samples:
-                env[e_idx : e_idx + ramp] = np.minimum(
-                    env[e_idx : e_idx + ramp],
-                    np.linspace(duck_gain, min(0.85, base_gain * 1.15), ramp, dtype="float32"),
-                )
-
-        mixed = voice_data + (bgm_data * env[:, None])
-    else:
-        mixed = voice_data
-
-    # Soft cinema limiter
-    mixed = np.tanh(mixed * 0.92)
     raw_mix_wav = voice_bus_wav.parent / "cinema_mix_raw.wav"
-    sf.write(str(raw_mix_wav), mixed, sr, subtype="PCM_16")
+    has_bgm = bool(keep_bgm and bgm_sfx_wav and bgm_sfx_wav.exists())
+    base_gain = float(np.clip(bgm_volume, 0.0, 1.0))
+    idle_gain = min(0.85, base_gain * 1.15)
+    duck_gain = base_gain * 0.50
+
+    with sf.SoundFile(str(voice_bus_wav), "r") as vf:
+        sr = vf.samplerate
+        total_samples = len(vf)
+        chunk_frames = sr * 30  # 30-second chunks (~11 MB peak RAM)
+
+        bf = sf.SoundFile(str(bgm_sfx_wav), "r") if has_bgm else None
+        try:
+            with sf.SoundFile(str(raw_mix_wav), "w", samplerate=sr, channels=2, subtype="PCM_16") as out_f:
+                pos = 0
+                while pos < total_samples:
+                    v_chunk = vf.read(chunk_frames, dtype="float32", always_2d=True)
+                    n = len(v_chunk)
+                    if n == 0:
+                        break
+                    v_chunk *= 1.50  # 150% Khmer dubbed voice presence
+
+                    if bf is not None:
+                        b_chunk = bf.read(n, dtype="float32", always_2d=True)
+                        if len(b_chunk) < n:
+                            pad = np.zeros((n - len(b_chunk), 2), dtype="float32")
+                            b_chunk = np.vstack([b_chunk, pad])
+
+                        env = np.full(n, idle_gain, dtype="float32")
+                        chunk_start = pos
+                        chunk_end = pos + n
+                        for s_ms, e_ms in active_intervals:
+                            s_idx = int((s_ms - 80) * sr / 1000)
+                            e_idx = int((e_ms + 120) * sr / 1000)
+                            if e_idx <= chunk_start or s_idx >= chunk_end:
+                                continue
+                            ls = max(0, s_idx - chunk_start)
+                            le = min(n, e_idx - chunk_start)
+                            env[ls:le] = duck_gain
+
+                        mixed = v_chunk + (b_chunk * env[:, None])
+                    else:
+                        mixed = v_chunk
+
+                    mixed = np.tanh(mixed * 0.92)
+                    out_f.write(mixed)
+                    pos += n
+        finally:
+            if bf is not None:
+                bf.close()
 
     # Fast Cinema EQ + Limiter (5x-10x faster than 2-pass loudnorm on long movies) + lossless video copy
     run_cmd([
