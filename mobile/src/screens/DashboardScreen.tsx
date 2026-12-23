@@ -77,6 +77,7 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
   const [currentSec, setCurrentSec] = useState(0);
   const [uploadingLabel, setUploadingLabel] = useState<string | null>(null);
   const [preparingPrompt, setPreparingPrompt] = useState(false);
+  const [srtRawText, setSrtRawText] = useState('');
   const [isDragOverSrt, setIsDragOverSrt] = useState(false);
   const [splitMergeOpen, setSplitMergeOpen] = useState(false);
   const [splitMergeTab, setSplitMergeTab] = useState<'split' | 'merge'>('split');
@@ -148,7 +149,10 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
         } else {
           clip = (await Clipboard.getStringAsync()).trim();
         }
-        const isOurOwnPrompt = clip.includes('STRICT CINEMA DUBBING RULES:') || clip.includes('DETECTED SPEECH WINDOWS:');
+        const isOurOwnPrompt =
+          clip.includes('STRICT CINEMA DUBBING RULES:') ||
+          clip.includes('DETECTED SPEECH WINDOWS:') ||
+          clip.includes('You are a professional Hollywood-to-Khmer');
         const isValidSrt = clip.includes('-->') && /\d{2}:\d{2}:\d{2}/.test(clip);
         if (isValidSrt && !isOurOwnPrompt) {
           setWaitingGeminiWeb(false);
@@ -203,6 +207,9 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
     const localUrl = URL.createObjectURL(file);
     try {
       setUploadingLabel(`កំពុងបញ្ចូល SRT "${file.name}"...`);
+      try {
+        setSrtRawText(await file.text());
+      } catch {}
       const uploaded = await api.uploadSrt(localUrl, file.name, file);
       setSrtFile(uploaded);
     } catch (e) {
@@ -277,6 +284,25 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
     setSplitMergeOpen(true);
   };
 
+  const buildInstantGeminiPrompt = (item: VideoQueueItem) => {
+    const speakerRule =
+      item.mode === 'narrator'
+        ? 'Prefix EVERY line with (N) for single cinema narrator.'
+        : 'Detect speaker gender from the video/audio and prefix EVERY line with (M) for Male or (F) for Female.';
+    const baseRules =
+      `You are a professional Hollywood-to-Khmer cinema dubbing director.\n` +
+      `STRICT CINEMA DUBBING RULES:\n` +
+      `1. Output ONLY valid SRT blocks (index, timestamp, text). No markdown fences, no commentary.\n` +
+      `2. ${speakerRule}\n` +
+      `3. Match exact start/end timestamps; keep silent gaps completely silent.\n` +
+      `4. ${customPrompt}\n`;
+
+    if (sourceMode === 'srt_translate' && srtRawText.trim()) {
+      return `${baseRules}\nTRANSLATE THIS SRT INTO NATURAL SPOKEN KHMER:\n\n${srtRawText.trim()}`;
+    }
+    return `${baseRules}\nWatch & listen to the attached video (${item.name}), transcribe the dialogue, and translate into natural spoken cinema Khmer.`;
+  };
+
   const handleOpenGeminiWeb = async () => {
     if (!selectedItem) {
       Alert.alert('ត្រូវការវីដេអូ', 'សូមបញ្ចូលវីដេអូជាមុនសិន');
@@ -291,38 +317,20 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
       Alert.alert('ត្រូវការ File SRT', 'សូមជ្រើសរើស File .SRT ជាមុនសិន');
       return;
     }
-    // Open Gemini tab synchronously inside user click gesture so mobile browsers don't block it
-    let popup: Window | null = null;
+
+    const prompt = buildInstantGeminiPrompt(selectedItem);
+    setWaitingGeminiWeb(true);
+
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      popup = window.open('https://gemini.google.com/app', '_blank');
-    }
-    setPreparingPrompt(true);
-    try {
-      const prep = await api.prepareGeminiPrompt(
-        selectedItem.video_id,
-        selectedItem.mode,
-        sourceMode,
-        srtFile?.srt_id,
-        customPrompt,
-      );
       try {
-        await Clipboard.setStringAsync(prep.prompt);
-      } catch {}
-      setWaitingGeminiWeb(true);
-      if (Platform.OS === 'web' && typeof window !== 'undefined') {
-        if (popup && !popup.closed) {
-          popup.location.href = 'https://gemini.google.com/app';
-        } else {
-          window.open('https://gemini.google.com/app', '_blank');
+        if (navigator.clipboard?.writeText) {
+          navigator.clipboard.writeText(prompt).catch(() => {});
         }
-      } else {
-        await Linking.openURL('https://gemini.google.com/app');
-      }
-    } catch (e) {
-      if (popup && !popup.closed) popup.close();
-      Alert.alert('មិនអាចរៀបចំ Prompt បានទេ', (e as Error).message);
-    } finally {
-      setPreparingPrompt(false);
+      } catch {}
+      window.open('https://gemini.google.com/app', '_blank');
+    } else {
+      await Clipboard.setStringAsync(prompt);
+      await Linking.openURL('https://gemini.google.com/app');
     }
   };
 
@@ -516,7 +524,11 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
         </View>
       )}
 
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
         {/* Cinema Video Preview Player */}
         {selectedItem && activeSourceUri && (
           <View style={styles.playerCard}>

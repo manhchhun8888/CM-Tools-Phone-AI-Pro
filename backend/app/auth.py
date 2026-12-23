@@ -171,6 +171,7 @@ def sign_in_social(
     provider: str = "google",
     avatar_url: str = "",
     google_access_token: str = "",
+    device_id: str = "",
 ) -> dict:
     if google_access_token:
         resp = httpx.get(
@@ -215,10 +216,42 @@ def sign_in_social(
 
     token = create_access_token(email_norm, display_name, provider)
     license_info = get_license_status(email_norm)
+    extra_tokens: dict = {}
+
+    if device_id.strip():
+        dev_hash = compute_device_hash(device_id.strip())
+        with get_db() as conn:
+            krow = conn.execute(
+                """
+                SELECT * FROM license_keys
+                WHERE device_hash = ? AND status = 'active' AND (bound_email = ? OR bound_email IS NULL OR bound_email = '')
+                ORDER BY bound_at DESC LIMIT 1
+                """,
+                (dev_hash, email_norm),
+            ).fetchone()
+            if krow:
+                lic_fmt = _format_license_info(krow)
+                if lic_fmt["unlocked"]:
+                    conn.execute(
+                        "UPDATE license_keys SET last_seen_at = ? WHERE key_id = ?",
+                        (now_iso, krow["key_id"]),
+                    )
+                    license_info = lic_fmt
+                    extra_tokens = {
+                        "device_token": issue_device_token(
+                            krow["key_id"], dev_hash, int(krow["token_version"] or 1)
+                        ),
+                        "offline_grace_token": issue_offline_grace_token(
+                            krow["key_id"], dev_hash, krow["expires_at"]
+                        ),
+                        "public_key": get_ed25519_public_b64(),
+                    }
+
     return {
         "access_token": token,
         "user": user_obj,
         "license": license_info,
+        **extra_tokens,
     }
 
 

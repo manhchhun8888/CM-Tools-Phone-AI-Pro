@@ -100,9 +100,15 @@ export default function App() {
             -moz-osx-font-smoothing: grayscale;
             text-rendering: optimizeLegibility;
           }
+          html, body, #root {
+            -webkit-overflow-scrolling: touch;
+            scroll-behavior: smooth;
+            overscroll-behavior-y: contain;
+          }
           video {
             outline: none;
             background: #000;
+            touch-action: pan-y;
           }
         `;
         document.head.appendChild(style);
@@ -232,15 +238,21 @@ export default function App() {
       )}
       {!user ? (
         <AuthScreen
-          onSignedIn={async (u) => {
-            const locked: LicenseInfo = { unlocked: false, remaining_days: 0, expires_at: null, key: null };
+          onSignedIn={async (u, lic, tokens) => {
+            const resolvedLic: LicenseInfo =
+              lic?.unlocked && tokens?.deviceToken
+                ? lic
+                : { unlocked: false, remaining_days: 0, expires_at: null, key: null };
             setUser(u);
-            setLicense(locked);
+            setLicense(resolvedLic);
             await persistSession({
-              token: api.getToken(),
+              token: tokens?.deviceToken || api.getToken(),
+              deviceToken: tokens?.deviceToken,
+              offlineGraceToken: tokens?.offlineGraceToken,
+              offlinePublicKey: tokens?.publicKey,
               baseUrl: api.getBaseUrl(),
               user: u,
-              license: locked,
+              license: resolvedLic,
             });
           }}
         />

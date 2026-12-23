@@ -61,6 +61,7 @@ class SocialAuthRequest(BaseModel):
     provider: str = "google"
     avatar_url: str = ""
     google_access_token: str = ""
+    device_id: str = ""
 
 
 class ActivateKeyRequest(BaseModel):
@@ -135,7 +136,14 @@ def health() -> dict:
 
 @app.post("/api/auth/social")
 def auth_social(body: SocialAuthRequest) -> dict:
-    return sign_in_social(body.email, body.name, body.provider, body.avatar_url, body.google_access_token)
+    return sign_in_social(
+        body.email,
+        body.name,
+        body.provider,
+        body.avatar_url,
+        body.google_access_token,
+        body.device_id,
+    )
 
 
 @app.get("/api/auth/accounts")

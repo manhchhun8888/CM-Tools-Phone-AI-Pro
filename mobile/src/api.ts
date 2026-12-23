@@ -1,5 +1,6 @@
 import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system';
+import { getOrCreateDeviceId } from './device';
 import {
   DubbingMode,
   LicenseInfo,
@@ -81,7 +82,15 @@ class ApiClient {
     name: string,
     provider: 'google' | 'apple' = 'google',
     googleAccessToken: string = '',
-  ): Promise<{ access_token: string; user: UserProfile; license: LicenseInfo }> {
+  ): Promise<{
+    access_token: string;
+    user: UserProfile;
+    license: LicenseInfo;
+    device_token?: string;
+    offline_grace_token?: string;
+    public_key?: string;
+  }> {
+    const deviceId = await getOrCreateDeviceId();
     const res = await this.fetchWithWakeup(`${this.baseUrl}/api/auth/social`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -90,6 +99,7 @@ class ApiClient {
         name,
         provider,
         google_access_token: googleAccessToken,
+        device_id: deviceId,
       }),
     });
     const data = await this.readJsonSafe(res);
@@ -100,8 +110,15 @@ class ApiClient {
     if (!data || !data.access_token) {
       throw new Error('Server កំពុងដំណើរការឡើងវិញ សូមរង់ចាំ ១០ វិនាទី រួចចុចម្តងទៀត');
     }
-    this.token = data.access_token;
-    return data as { access_token: string; user: UserProfile; license: LicenseInfo };
+    this.token = (data.device_token as string) || (data.access_token as string);
+    return data as {
+      access_token: string;
+      user: UserProfile;
+      license: LicenseInfo;
+      device_token?: string;
+      offline_grace_token?: string;
+      public_key?: string;
+    };
   }
 
   getToken() {

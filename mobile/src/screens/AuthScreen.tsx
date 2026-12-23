@@ -24,7 +24,11 @@ import { LicenseInfo, UserProfile } from '../types';
 WebBrowser.maybeCompleteAuthSession();
 
 interface Props {
-  onSignedIn: (user: UserProfile, license: LicenseInfo) => void;
+  onSignedIn: (
+    user: UserProfile,
+    license: LicenseInfo,
+    tokens?: { deviceToken?: string; offlineGraceToken?: string; publicKey?: string },
+  ) => void;
 }
 
 const ENV_WEB_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || '';
@@ -158,7 +162,11 @@ export const AuthScreen: React.FC<Props> = ({ onSignedIn }) => {
       const res = await api.socialSignIn(email, email.split('@')[0], 'google');
       saveAccountLocally(res.user);
       setPickerOpen(false);
-      onSignedIn(res.user, res.license);
+      onSignedIn(res.user, res.license, {
+        deviceToken: res.device_token,
+        offlineGraceToken: res.offline_grace_token,
+        publicKey: res.public_key,
+      });
     } catch (e) {
       setError((e as Error).message || 'មិនអាចភ្ជាប់ទៅ Server បានទេ');
     } finally {
