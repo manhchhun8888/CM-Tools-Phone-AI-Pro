@@ -327,6 +327,10 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
       Alert.alert('ត្រូវការវីដេអូ', 'សូមបញ្ចូលវីដេអូជាមុនសិន');
       return;
     }
+    if (selectedItem.status === 'running' && selectedItem.job_id) {
+      setModalJobId(selectedItem.job_id);
+      return;
+    }
     if (pastedScript.trim()) {
       setWaitingGeminiWeb(false);
       await handleStartDubbing(selectedItem, pastedScript.trim());
