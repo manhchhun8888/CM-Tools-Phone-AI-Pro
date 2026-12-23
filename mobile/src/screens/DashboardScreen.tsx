@@ -96,11 +96,13 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
     const running = queue.filter((q) => q.status === 'running' || q.status === 'queued');
     if (running.length === 0) return;
 
+    let missCount = 0;
     const timer = setInterval(async () => {
       for (const item of running) {
         if (!item.job_id) continue;
         try {
           const st = await api.getJobStatus(item.job_id);
+          missCount = 0;
           let dubbedLocalUri = item.dubbedLocalUri;
           if (st.status === 'completed' && !dubbedLocalUri) {
             dubbedLocalUri = await api.downloadDubbedVideo(item.job_id, item.name);
@@ -118,15 +120,32 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
                     status: st.status,
                     step_index: st.step_index,
                     progress: st.progress,
-                    status_label_km: st.status_label_km,
+                    status_label_km: st.status === 'failed' && st.error ? `បរាជ័យ៖ ${st.error}` : st.status_label_km,
                     output_size_mb: st.metadata?.output_size_mb,
                     dubbedLocalUri,
                   }
                 : q,
             ),
           );
-        } catch {
-          // ignore transient poll errors
+        } catch (err) {
+          const msg = (err as Error)?.message || '';
+          if (msg.includes('404') || msg.includes('រកមិនឃើញ')) {
+            missCount += 1;
+            if (missCount >= 3) {
+              setQueue((prev) =>
+                prev.map((q) =>
+                  q.video_id === item.video_id
+                    ? {
+                        ...q,
+                        status: 'failed',
+                        status_label_km: 'Server បាន Restart បណ្តោះអាសន្ន — សូមចុចដំណើរការម្តងទៀត',
+                      }
+                    : q,
+                ),
+              );
+              setModalJobId((cur) => (cur === item.job_id ? null : cur));
+            }
+          }
         }
       }
     }, 1000);

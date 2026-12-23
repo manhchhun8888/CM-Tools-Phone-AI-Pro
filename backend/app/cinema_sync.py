@@ -488,17 +488,17 @@ async def _synthesize_edge_tts(text: str, voice: str, out_mp3: Path, rate: str =
         shutil.copy2(cached, out_mp3)
         return True
 
-    delays = [0.25, 0.7, 1.5]
+    delays = [0.2, 0.6]
     for attempt, delay in enumerate(delays):
-        use_rate = rate if attempt < 2 else "+0%"
+        use_rate = rate if attempt == 0 else "+0%"
         try:
             communicate = edge_tts.Communicate(text=text, voice=voice, rate=use_rate)
-            await asyncio.wait_for(communicate.save(str(out_mp3)), timeout=10.0)
+            await asyncio.wait_for(communicate.save(str(out_mp3)), timeout=6.0)
             if out_mp3.exists() and out_mp3.stat().st_size > 100:
                 shutil.copy2(out_mp3, cached)
                 return True
         except Exception:
-            await asyncio.sleep(delay + random.uniform(0.05, 0.2))
+            await asyncio.sleep(delay + random.uniform(0.05, 0.15))
 
     return False
 
@@ -545,7 +545,7 @@ def _wsola_time_stretch(data: np.ndarray, ratio: float, sr: int) -> np.ndarray:
             tail = out[out_pos : out_pos + hop_out, 0]
             best_off = 0
             best_score = -1e18
-            for off in range(-search, search + 1, 8):
+            for off in range(-search, search + 1, 32):
                 cand = data[in_pos + off : in_pos + off + hop_out, 0]
                 score = float(np.dot(tail, cand))
                 if score > best_score:
@@ -675,7 +675,7 @@ def build_zero_drift_dubbed_track(
     total = max(1, len(valid_segs))
 
     async def _run_all() -> None:
-        sem = asyncio.Semaphore(6)
+        sem = asyncio.Semaphore(3)
         tasks = [asyncio.create_task(_synth_and_fit_async(seg, tts_dir, sem, tts_fn)) for seg in valid_segs]
         completed_count = 0
         for coro in asyncio.as_completed(tasks):
