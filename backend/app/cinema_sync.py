@@ -488,17 +488,17 @@ async def _synthesize_edge_tts(text: str, voice: str, out_mp3: Path, rate: str =
         shutil.copy2(cached, out_mp3)
         return True
 
-    delays = [0.5, 1.0, 2.0, 3.5, 5.0, 7.0, 9.0, 12.0]
+    delays = [0.4, 0.9, 1.8, 3.0]
     for attempt, delay in enumerate(delays):
-        use_rate = rate if attempt < 4 else "+0%"
+        use_rate = rate if attempt < 2 else "+0%"
         try:
             communicate = edge_tts.Communicate(text=text, voice=voice, rate=use_rate)
-            await communicate.save(str(out_mp3))
+            await asyncio.wait_for(communicate.save(str(out_mp3)), timeout=15.0)
             if out_mp3.exists() and out_mp3.stat().st_size > 100:
                 shutil.copy2(out_mp3, cached)
                 return True
         except Exception:
-            await asyncio.sleep(delay + random.uniform(0.1, 0.5))
+            await asyncio.sleep(delay + random.uniform(0.05, 0.25))
 
     return False
 
@@ -658,10 +658,11 @@ def build_zero_drift_dubbed_track(
     work_dir: Path,
     progress_cb: Optional[Callable[[int], None]] = None,
     tts_fn: Optional[Callable[[str, str, Path], None]] = None,
+    should_cancel: Optional[Callable[[], bool]] = None,
 ) -> tuple[Path, list[tuple[int, int]]]:
     """
     Place every Khmer TTS segment at its EXACT absolute start_ms on a zeroed timeline.
-    Uses single-loop async Semaphore(10) + direct MP3 decode for maximum speed.
+    Uses single-loop async Semaphore(8) + per-cue timeout + cancellation support.
     """
     total_samples = int(total_duration_ms * settings.SAMPLE_RATE / 1000)
     voice_bus = np.zeros((total_samples, 2), dtype="float32")
@@ -674,12 +675,19 @@ def build_zero_drift_dubbed_track(
     total = max(1, len(valid_segs))
 
     async def _run_all() -> None:
-        # Semaphore(6) balances 2x faster throughput with 8-step backoff against 1006
-        sem = asyncio.Semaphore(6)
+        sem = asyncio.Semaphore(8)
         tasks = [asyncio.create_task(_synth_and_fit_async(seg, tts_dir, sem, tts_fn)) for seg in valid_segs]
         completed_count = 0
         for coro in asyncio.as_completed(tasks):
-            seg, clip = await coro
+            if should_cancel and should_cancel():
+                for t in tasks:
+                    if not t.done():
+                        t.cancel()
+                break
+            try:
+                seg, clip = await coro
+            except asyncio.CancelledError:
+                continue
             start_sample = int(seg.start_ms * settings.SAMPLE_RATE / 1000)
             end_sample = min(total_samples, start_sample + len(clip))
             write_len = end_sample - start_sample

@@ -451,6 +451,7 @@ def _run_pipeline(job: DubbingJob) -> None:
             total_duration_ms=meta["duration_ms"],
             work_dir=work_dir,
             progress_cb=on_tts_progress,
+            should_cancel=lambda: job.cancelled,
         )
         if job.cancelled:
             job.status = "cancelled"
