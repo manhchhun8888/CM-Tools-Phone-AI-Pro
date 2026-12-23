@@ -511,9 +511,6 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
             <Trash2 size={20} color={COLORS.textSecondary} />
           </TouchableOpacity>
         )}
-        <TouchableOpacity onPress={onSignOut} style={styles.iconBtn}>
-          <LogOut size={20} color={COLORS.textSecondary} />
-        </TouchableOpacity>
       </View>
 
       {/* Live Upload / Processing Banner */}

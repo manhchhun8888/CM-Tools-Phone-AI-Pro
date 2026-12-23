@@ -562,6 +562,18 @@ def admin_revoke_key(key_id: str, client_ip: str = "") -> dict:
     return {"revoked": True, "key_id": clean_key}
 
 
+def admin_delete_key(key_id: str, client_ip: str = "") -> dict:
+    clean_key = key_id.strip().upper()
+    with get_db() as conn:
+        row = conn.execute("SELECT * FROM license_keys WHERE key_id = ?", (clean_key,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="រកមិនឃើញ Key នេះទេ")
+        conn.execute("UPDATE users SET active_key = NULL WHERE active_key = ?", (clean_key,))
+        conn.execute("DELETE FROM license_keys WHERE key_id = ?", (clean_key,))
+        _log_activation(conn, clean_key, row["device_hash"], compute_ip_hash(client_ip), "delete")
+    return {"deleted": True, "key_id": clean_key}
+
+
 def admin_list_keys_and_logs() -> dict:
     with get_db() as conn:
         key_rows = conn.execute("SELECT * FROM license_keys ORDER BY created_at DESC").fetchall()

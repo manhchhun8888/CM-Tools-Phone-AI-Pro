@@ -102,9 +102,8 @@ export const LicenseScreen: React.FC<Props> = ({ user, onUnlocked, onSignOut }) 
         </View>
 
         <Text style={styles.desc}>
-          សូមបញ្ចូល Key ដែលអ្នកទទួលបានពី Admin ដើម្បីដោះសោប្រើប្រាស់កម្មវិធី។
+          សូមបញ្ចូល Key ដែលអ្នកទទួលបានពី Admin ដើម្បីដោះសោប្រើប្រាស់កម្មវិធី (ប្រើបានតែម្តងជាប់រហូតលើឧបករណ៍នេះ)។
         </Text>
-        <Text style={styles.emailText}>គណនី៖ {user.email}</Text>
 
         <View style={styles.inputRow}>
           <KeyRound size={18} color={COLORS.cyan} />
@@ -159,11 +158,6 @@ export const LicenseScreen: React.FC<Props> = ({ user, onUnlocked, onSignOut }) 
               </>
             )}
           </LinearGradient>
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.signOutBtn} onPress={onSignOut}>
-          <LogOut size={16} color={COLORS.textSecondary} />
-          <Text style={styles.signOutText}>ប្តូរគណនី Google</Text>
         </TouchableOpacity>
       </View>
     </View>

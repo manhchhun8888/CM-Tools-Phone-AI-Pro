@@ -19,6 +19,12 @@ import { LicenseInfo, UserProfile } from './src/types';
 
 const SESSION_KEY = 'cm_tools_session_v2';
 const ENV_PUBLIC_KEY = process.env.EXPO_PUBLIC_OFFLINE_PUBLIC_KEY || '';
+const DEFAULT_DEVICE_USER: UserProfile = {
+  email: '',
+  name: 'User',
+  provider: 'google',
+  avatar_url: '',
+};
 
 interface SavedSession {
   token: string;
@@ -81,7 +87,7 @@ export default function App() {
     KantumruyPro_600SemiBold,
     KantumruyPro_700Bold,
   });
-  const [user, setUser] = useState<UserProfile | null>(null);
+  const [user, setUser] = useState<UserProfile>(DEFAULT_DEVICE_USER);
   const [license, setLicense] = useState<LicenseInfo | null>(null);
   const [sessionReady, setSessionReady] = useState(false);
   const [waitingWorker, setWaitingWorker] = useState<ServiceWorker | null>(null);
@@ -198,8 +204,7 @@ export default function App() {
   applyGlobalKhmerFont();
 
   const handleSwitchAccount = async () => {
-    setUser(null);
-    setLicense(null);
+    setLicense({ unlocked: false, remaining_days: 0, expires_at: null, key: null });
     api.setToken('');
     await persistSession(null);
   };
@@ -236,27 +241,7 @@ export default function App() {
           </TouchableOpacity>
         </View>
       )}
-      {!user ? (
-        <AuthScreen
-          onSignedIn={async (u, lic, tokens) => {
-            const resolvedLic: LicenseInfo =
-              lic?.unlocked && tokens?.deviceToken
-                ? lic
-                : { unlocked: false, remaining_days: 0, expires_at: null, key: null };
-            setUser(u);
-            setLicense(resolvedLic);
-            await persistSession({
-              token: tokens?.deviceToken || api.getToken(),
-              deviceToken: tokens?.deviceToken,
-              offlineGraceToken: tokens?.offlineGraceToken,
-              offlinePublicKey: tokens?.publicKey,
-              baseUrl: api.getBaseUrl(),
-              user: u,
-              license: resolvedLic,
-            });
-          }}
-        />
-      ) : !license?.unlocked ? (
+      {!license?.unlocked ? (
         <LicenseScreen
           user={user}
           onUnlocked={async (lic, tokens) => {

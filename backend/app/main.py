@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from .auth import (
     activate_key_for_device,
+    admin_delete_key,
     admin_list_keys_and_logs,
     admin_revoke_key,
     admin_unbind_key,
@@ -227,6 +228,12 @@ def admin_revoke(key_id: str, request: Request, _admin: bool = Depends(verify_ad
     return admin_revoke_key(key_id, client_ip)
 
 
+@app.delete("/api/admin/keys/{key_id}")
+def admin_delete(key_id: str, request: Request, _admin: bool = Depends(verify_admin)) -> dict:
+    client_ip = request.client.host if request.client else ""
+    return admin_delete_key(key_id, client_ip)
+
+
 @app.get("/admin", response_class=HTMLResponse)
 def admin_panel() -> str:
     db_warn = (
@@ -338,6 +345,14 @@ def admin_panel() -> str:
       if(!r.ok) return alert('Revoke failed');
       loadKeys();
     }
+    async function deleteKey(k) {
+      if (!confirm('តើអ្នកពិតជាចង់លុប Key ' + k + ' ចេញជារៀងរហូតមែនទេ?')) return;
+      const r = await fetch('/api/admin/keys/' + encodeURIComponent(k), {
+        method:'DELETE', headers:{'X-Admin-Secret':sec()}
+      });
+      if(!r.ok) return alert('Delete failed');
+      loadKeys();
+    }
     async function loadKeys() {
       const r = await fetch('/api/admin/keys', { headers:{'X-Admin-Secret':sec()} });
       const d = await r.json();
@@ -359,6 +374,7 @@ def admin_panel() -> str:
           <td style="display:flex;gap:6px;">
             <button class="warn" onclick="unbindKey('${k}')">Unbind</button>
             <button class="danger" onclick="revokeKey('${k}')">Revoke</button>
+            <button class="sec" style="border:1px solid #EF4444;color:#FCA5A5;" onclick="deleteKey('${k}')">លុប</button>
           </td>
         </tr>`;
       }
