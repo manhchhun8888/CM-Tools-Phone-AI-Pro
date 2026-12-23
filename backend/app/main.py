@@ -221,7 +221,13 @@ def admin_revoke(key_id: str, request: Request, _admin: bool = Depends(verify_ad
 
 @app.get("/admin", response_class=HTMLResponse)
 def admin_panel() -> str:
-    return """<!doctype html>
+    db_warn = (
+        ""
+        if settings.DATABASE_URL.strip()
+        else '<div style="background:#451A03;border:1px solid #F59E0B;color:#FDE68A;padding:10px 14px;border-radius:10px;margin-bottom:12px;font-size:13px;">'
+        '⚠️ <b>មិនទាន់ភ្ជាប់ PostgreSQL (DATABASE_URL) ទេ!</b> Key នឹងបាត់ពេល Render Sleep ឬ Restart — សូមដាក់ <code>DATABASE_URL</code> ក្នុង Render Environment។</div>'
+    )
+    html = """<!doctype html>
 <html lang="km">
 <head>
   <meta charset="utf-8" />
@@ -348,6 +354,7 @@ def admin_panel() -> str:
   </script>
 </body>
 </html>"""
+    return html.replace("__DB_WARNING__", db_warn)
 
 
 @app.post("/api/videos/upload")
