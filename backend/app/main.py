@@ -258,6 +258,7 @@ def admin_panel() -> str:
   <div class="box">
     <h1>CM Tools AI Pro — Admin Key &amp; Device Manager (1 Key = 1 Device)</h1>
     <p>មានតែ Admin ប៉ុណ្ណោះដែលអាចបង្កើត, Unbind, ឬ Revoke Key បាន</p>
+    __DB_WARNING__
     <div class="row">
       <input id="secret" type="password" placeholder="Admin Secret" value="cm-admin-secret-2026" style="flex:1;min-width:220px;" />
       <button class="sec" onclick="loadKeys()">🔄 ផ្ទុកបញ្ជី Key</button>
@@ -283,7 +284,11 @@ def admin_panel() -> str:
     </table>
   </div>
   <script>
-    function sec() { return document.getElementById('secret').value; }
+    const secretEl = document.getElementById('secret');
+    const savedSecret = localStorage.getItem('cm_admin_secret_input');
+    if (savedSecret) secretEl.value = savedSecret;
+    secretEl.addEventListener('input', () => localStorage.setItem('cm_admin_secret_input', secretEl.value));
+    function sec() { return secretEl.value.trim(); }
     async function genKey() {
       const unit = document.getElementById('unit').value;
       const amt = parseInt(document.getElementById('amount').value || '1', 10);
