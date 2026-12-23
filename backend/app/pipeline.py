@@ -385,10 +385,14 @@ def _run_pipeline(job: DubbingJob) -> None:
 
         if needs_vad:
             vocals_wav, bgm_sfx_wav = separate_stems(full_wav, work_dir)
+            full_wav.unlink(missing_ok=True)
         elif job.keep_bgm:
-            _, bgm_sfx_wav = separate_stems(full_wav, work_dir)
-            vocals_wav = full_wav
+            vocals_tmp, bgm_sfx_wav = separate_stems(full_wav, work_dir)
+            full_wav.unlink(missing_ok=True)
+            vocals_tmp.unlink(missing_ok=True)
+            vocals_wav = None
         else:
+            full_wav.unlink(missing_ok=True)
             vocals_wav = None
             bgm_sfx_wav = None
         job.progress = 22
@@ -402,6 +406,8 @@ def _run_pipeline(job: DubbingJob) -> None:
         else:
             job.status_label_km = "កំពុងភ្ជាប់វីដេអូទៅប្រព័ន្ធ AI និងចាប់ Timestamp មាត់តួ..."
             vad_windows = detect_speech_windows(vocals_wav, meta["duration_ms"])
+            if vocals_wav:
+                vocals_wav.unlink(missing_ok=True)
         if job.cancelled:
             job.status = "cancelled"
             return

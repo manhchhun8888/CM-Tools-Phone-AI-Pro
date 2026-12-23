@@ -649,6 +649,7 @@ async def _synth_and_fit_async(
             return seg, np.zeros((0, 2), dtype="float32")
 
     clip = await asyncio.to_thread(_trim_silence_and_fit_slot, raw_path, fit_path, seg.duration_ms)
+    raw_path.unlink(missing_ok=True)
     return seg, clip
 
 
@@ -707,6 +708,8 @@ def build_zero_drift_dubbed_track(
     voice_bus_wav = work_dir / "dubbed_voice_bus.wav"
     sf.write(str(voice_bus_wav), voice_bus, settings.SAMPLE_RATE, subtype="PCM_16")
     del voice_bus
+    import gc
+    gc.collect()
     return voice_bus_wav, active_intervals
 
 
@@ -775,6 +778,11 @@ def master_cinema_audio_and_mux(
         finally:
             if bf is not None:
                 bf.close()
+
+    # Free tmpfs/disk space before FFmpeg mux on 512MB containers
+    voice_bus_wav.unlink(missing_ok=True)
+    if bgm_sfx_wav:
+        bgm_sfx_wav.unlink(missing_ok=True)
 
     # Fast Cinema EQ + Limiter (5x-10x faster than 2-pass loudnorm on long movies) + lossless video copy
     run_cmd([
