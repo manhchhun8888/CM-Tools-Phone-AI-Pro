@@ -917,8 +917,25 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
         item={modalItem}
         onClose={() => setModalJobId(null)}
         onCancel={async () => {
-          if (modalJobId) await api.cancelJob(modalJobId);
+          const targetId = modalJobId;
           setModalJobId(null);
+          if (targetId) {
+            setQueue((prev) =>
+              prev.map((q) =>
+                q.job_id === targetId
+                  ? {
+                      ...q,
+                      status: 'cancelled',
+                      progress: 0,
+                      status_label_km: 'បានបោះបង់ដំណើរការ',
+                    }
+                  : q,
+              ),
+            );
+            try {
+              await api.cancelJob(targetId);
+            } catch {}
+          }
         }}
       />
 

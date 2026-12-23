@@ -374,19 +374,30 @@ def _run_pipeline(job: DubbingJob) -> None:
         job.metadata = meta
 
         full_wav = work_dir / "original_48k.wav"
-        extract_audio_48k(job.input_path, full_wav)
+        needs_vad = not (job.script_text.strip() or (job.source_mode == "srt_translate" and job.srt_content.strip()))
+        needs_audio = job.keep_bgm or needs_vad
+
+        if needs_audio:
+            extract_audio_48k(job.input_path, full_wav)
         if job.cancelled:
             job.status = "cancelled"
             return
 
-        vocals_wav, bgm_sfx_wav = separate_stems(full_wav, work_dir)
+        if needs_vad:
+            vocals_wav, bgm_sfx_wav = separate_stems(full_wav, work_dir)
+        elif job.keep_bgm:
+            _, bgm_sfx_wav = separate_stems(full_wav, work_dir)
+            vocals_wav = full_wav
+        else:
+            vocals_wav = None
+            bgm_sfx_wav = None
         job.progress = 22
 
         # Step 2: 2. បញ្ជូនវីដេអូទៅប្រព័ន្ធ AI
         job.step_index = 2
         job.progress = 32
-        if job.source_mode == "srt_translate" and job.srt_content.strip():
-            job.status_label_km = "កំពុងភ្ជាប់វីដេអូ និង File SRT ទៅ Gemini AI..."
+        if not needs_vad:
+            job.status_label_km = "កំពុងភ្ជាប់វីដេអូ និង Script ទៅប្រព័ន្ធ AI..."
             vad_windows = []
         else:
             job.status_label_km = "កំពុងភ្ជាប់វីដេអូទៅប្រព័ន្ធ AI និងចាប់ Timestamp មាត់តួ..."
@@ -432,7 +443,8 @@ def _run_pipeline(job: DubbingJob) -> None:
         job.status_label_km = "កំពុងបញ្ចូលសម្លេងខ្មែរ និងរៀបចំសម្លេងបែបរោងភាពយន្ត..."
 
         def on_tts_progress(pct: int) -> None:
-            job.progress = 68 + int(pct * 0.25)
+            if not job.cancelled:
+                job.progress = 68 + int(pct * 0.25)
 
         voice_bus_wav, active_intervals = build_zero_drift_dubbed_track(
             segments=segments,
@@ -455,6 +467,9 @@ def _run_pipeline(job: DubbingJob) -> None:
             bgm_volume=job.bgm_volume,
             output_video_path=out_path,
         )
+        if job.cancelled:
+            job.status = "cancelled"
+            return
 
         # Keep final SRT next to output if needed, then clean up temporary work_dir
         final_srt = settings.OUTPUT_DIR / f"{job.job_id}_khmer_MF.srt"

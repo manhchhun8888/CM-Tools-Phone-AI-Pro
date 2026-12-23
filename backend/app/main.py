@@ -576,6 +576,9 @@ def dubbing_cancel(job_id: str, ctx: dict = Depends(verify_device_access)) -> di
     if not job:
         raise HTTPException(status_code=404, detail="រកមិនឃើញកិច្ចការនេះទេ")
     job.cancelled = True
+    job.status = "cancelled"
+    job.progress = 0
+    job.status_label_km = "បានបោះបង់ដំណើរការ"
     return {"job_id": job.job_id, "cancelled": True}
 
 
