@@ -663,10 +663,11 @@ def build_zero_drift_dubbed_track(
 ) -> tuple[Path, list[tuple[int, int]]]:
     """
     Place every Khmer TTS segment at its EXACT absolute start_ms on a zeroed timeline.
-    Uses int16 buffer (50% less RAM for 512MB cloud containers) + per-cue timeout.
+    Uses disk-backed np.memmap + batched async tasks (18/batch) for <15MB RAM on 512MB containers.
     """
-    total_samples = int(total_duration_ms * settings.SAMPLE_RATE / 1000)
-    voice_bus = np.zeros((total_samples, 2), dtype="int16")
+    total_samples = max(1, int(total_duration_ms * settings.SAMPLE_RATE / 1000))
+    mmap_path = work_dir / "voice_bus.mmap"
+    voice_bus = np.memmap(str(mmap_path), dtype="int16", mode="w+", shape=(total_samples, 2))
     active_intervals: list[tuple[int, int]] = []
 
     tts_dir = work_dir / "tts"
@@ -677,37 +678,48 @@ def build_zero_drift_dubbed_track(
 
     async def _run_all() -> None:
         sem = asyncio.Semaphore(3)
-        tasks = [asyncio.create_task(_synth_and_fit_async(seg, tts_dir, sem, tts_fn)) for seg in valid_segs]
         completed_count = 0
-        for coro in asyncio.as_completed(tasks):
+        batch_size = 18
+        for idx in range(0, len(valid_segs), batch_size):
             if should_cancel and should_cancel():
-                for t in tasks:
-                    if not t.done():
-                        t.cancel()
                 break
-            try:
-                seg, clip = await coro
-            except asyncio.CancelledError:
-                continue
-            start_sample = int(seg.start_ms * settings.SAMPLE_RATE / 1000)
-            end_sample = min(total_samples, start_sample + len(clip))
-            write_len = end_sample - start_sample
-            if write_len > 0:
-                clip_i16 = np.clip(clip[:write_len] * 32767.0, -32767, 32767).astype("int32")
-                mixed_slot = voice_bus[start_sample:end_sample].astype("int32") + clip_i16
-                voice_bus[start_sample:end_sample] = np.clip(mixed_slot, -32767, 32767).astype("int16")
-                actual_end_ms = int(end_sample * 1000 / settings.SAMPLE_RATE)
-                active_intervals.append((seg.start_ms, actual_end_ms))
-            completed_count += 1
-            if progress_cb:
-                progress_cb(int((completed_count / total) * 100))
+            batch = valid_segs[idx : idx + batch_size]
+            tasks = [asyncio.create_task(_synth_and_fit_async(seg, tts_dir, sem, tts_fn)) for seg in batch]
+            for coro in asyncio.as_completed(tasks):
+                if should_cancel and should_cancel():
+                    for t in tasks:
+                        if not t.done():
+                            t.cancel()
+                    break
+                try:
+                    seg, clip = await coro
+                except asyncio.CancelledError:
+                    continue
+                start_sample = int(seg.start_ms * settings.SAMPLE_RATE / 1000)
+                end_sample = min(total_samples, start_sample + len(clip))
+                write_len = end_sample - start_sample
+                if write_len > 0:
+                    clip_i16 = np.clip(clip[:write_len] * 32767.0, -32767, 32767).astype("int32")
+                    mixed_slot = voice_bus[start_sample:end_sample].astype("int32") + clip_i16
+                    voice_bus[start_sample:end_sample] = np.clip(mixed_slot, -32767, 32767).astype("int16")
+                    actual_end_ms = int(end_sample * 1000 / settings.SAMPLE_RATE)
+                    active_intervals.append((seg.start_ms, actual_end_ms))
+                completed_count += 1
+                if progress_cb:
+                    progress_cb(int((completed_count / total) * 100))
 
     asyncio.run(_run_all())
+    voice_bus.flush()
     active_intervals.sort(key=lambda x: x[0])
 
     voice_bus_wav = work_dir / "dubbed_voice_bus.wav"
-    sf.write(str(voice_bus_wav), voice_bus, settings.SAMPLE_RATE, subtype="PCM_16")
+    chunk = settings.SAMPLE_RATE * 30
+    with sf.SoundFile(str(voice_bus_wav), "w", samplerate=settings.SAMPLE_RATE, channels=2, subtype="PCM_16") as wf:
+        for pos in range(0, total_samples, chunk):
+            wf.write(voice_bus[pos : min(total_samples, pos + chunk)])
+
     del voice_bus
+    mmap_path.unlink(missing_ok=True)
     import gc
     gc.collect()
     return voice_bus_wav, active_intervals

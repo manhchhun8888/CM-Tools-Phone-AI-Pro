@@ -212,7 +212,7 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
         const uploaded = await api.uploadVideo(localUrl, file.name, file, (pct) => {
           setUploadingLabel(`កំពុង Upload "${file.name}" (${pct}%)...`);
         });
-        setQueue((prev) => [...prev, uploaded]);
+        setQueue((prev) => [...prev, { ...uploaded, localFile: file }]);
         setSelectedId((cur) => cur || uploaded.video_id);
       } catch (e) {
         Alert.alert('Upload បរាជ័យ', (e as Error).message);
@@ -322,6 +322,20 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
     return `${baseRules}\nWatch & listen to the attached video (${item.name}), transcribe the dialogue, and translate into natural spoken cinema Khmer.`;
   };
 
+  const confirmRestartIfCompleted = async (item: VideoQueueItem): Promise<boolean> => {
+    if (item.status !== 'completed') return true;
+    const msg = `វីដេអូ "${item.name}" ត្រូវបានបញ្ចូលសម្លេងខ្មែរជោគជ័យរួចហើយ!\n\nតើអ្នកចង់ចាប់ផ្តើមបញ្ចូលសម្លេងម្តងទៀតទេ?`;
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      return window.confirm(msg);
+    }
+    return new Promise((resolve) => {
+      Alert.alert('បានបញ្ចូលសម្លេងរួចរាល់', msg, [
+        { text: 'បោះបង់', style: 'cancel', onPress: () => resolve(false) },
+        { text: 'ចាប់ផ្តើមម្តងទៀត', onPress: () => resolve(true) },
+      ]);
+    });
+  };
+
   const handleOpenGeminiWeb = async () => {
     if (!selectedItem) {
       Alert.alert('ត្រូវការវីដេអូ', 'សូមបញ្ចូលវីដេអូជាមុនសិន');
@@ -332,6 +346,8 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
       return;
     }
     if (pastedScript.trim()) {
+      const ok = await confirmRestartIfCompleted(selectedItem);
+      if (!ok) return;
       setWaitingGeminiWeb(false);
       await handleStartDubbing(selectedItem, pastedScript.trim());
       return;
@@ -360,29 +376,62 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
   const handleStartDubbing = async (item: VideoQueueItem, overrideScript = '') => {
     const scriptToUse = overrideScript || pastedScript;
     if (sourceMode === 'srt_translate' && !srtFile && !scriptToUse.trim()) {
-      Alert.alert('ត្រូវការ File SRT', 'សូមទម្លាក់ ឬជ្រើសរើស File .SRT ជាមុនសិន');
+      const msg = 'សូមទម្លាក់ ឬជ្រើសរើស File .SRT ជាមុនសិន';
+      if (Platform.OS === 'web' && typeof window !== 'undefined') window.alert(msg);
+      else Alert.alert('ត្រូវការ File SRT', msg);
       return;
     }
+    let activeItem = item;
     try {
-      const jobId = await api.startDubbing(
-        item.video_id,
-        item.mode,
-        keepBgm,
-        bgmVolume,
-        sourceMode,
-        srtFile?.srt_id,
-        customPrompt,
-        scriptToUse,
-      );
+      let jobId: string;
+      try {
+        jobId = await api.startDubbing(
+          activeItem.video_id,
+          activeItem.mode,
+          keepBgm,
+          bgmVolume,
+          sourceMode,
+          srtFile?.srt_id,
+          customPrompt,
+          scriptToUse,
+        );
+      } catch (firstErr) {
+        const emsg = (firstErr as Error).message || '';
+        if ((emsg.includes('404') || emsg.includes('រកមិនឃើញ')) && activeItem.localFile) {
+          const f = activeItem.localFile as File;
+          const localUrl = activeItem.localUri || URL.createObjectURL(f);
+          setUploadingLabel(`កំពុងភ្ជាប់វីដេអូ "${activeItem.name}" ឡើងវិញ...`);
+          const reuploaded = await api.uploadVideo(localUrl, f.name, f, (pct) => {
+            setUploadingLabel(`កំពុងភ្ជាប់វីដេអូ "${activeItem.name}" (${pct}%)...`);
+          });
+          setUploadingLabel(null);
+          activeItem = { ...reuploaded, localFile: f, mode: activeItem.mode };
+          setQueue((prev) => prev.map((q) => (q.video_id === item.video_id ? activeItem : q)));
+          setSelectedId((cur) => (cur === item.video_id ? activeItem.video_id : cur));
+          jobId = await api.startDubbing(
+            activeItem.video_id,
+            activeItem.mode,
+            keepBgm,
+            bgmVolume,
+            sourceMode,
+            srtFile?.srt_id,
+            customPrompt,
+            scriptToUse,
+          );
+        } else {
+          throw firstErr;
+        }
+      }
       setQueue((prev) =>
         prev.map((q) =>
-          q.video_id === item.video_id
+          q.video_id === activeItem.video_id
             ? {
                 ...q,
                 job_id: jobId,
                 status: 'running',
                 step_index: 1,
                 progress: 5,
+                status_label_km: 'កំពុងចាប់ផ្តើមដំណើរការ...',
                 dubbedLocalUri: undefined,
               }
             : q,
@@ -390,7 +439,10 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
       );
       setModalJobId(jobId);
     } catch (e) {
-      Alert.alert('មិនអាចចាប់ផ្តើមបានទេ', (e as Error).message);
+      setUploadingLabel(null);
+      const errMsg = (e as Error).message || 'មិនអាចចាប់ផ្តើមបានទេ';
+      if (Platform.OS === 'web' && typeof window !== 'undefined') window.alert(errMsg);
+      else Alert.alert('មិនអាចចាប់ផ្តើមបានទេ', errMsg);
     }
   };
 

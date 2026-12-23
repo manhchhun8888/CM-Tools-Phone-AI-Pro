@@ -52,6 +52,7 @@ export interface VideoQueueItem {
   video_id: string;
   name: string;
   localUri?: string;
+  localFile?: unknown;
   duration_ms: number;
   duration_sec: number;
   width: number;
