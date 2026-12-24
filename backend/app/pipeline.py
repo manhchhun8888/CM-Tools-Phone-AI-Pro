@@ -464,8 +464,13 @@ def _run_pipeline(job: DubbingJob) -> None:
             job.status = "cancelled"
             return
 
+        def on_mux_progress(pct: int) -> None:
+            if not job.cancelled:
+                job.progress = pct
+                job.status_label_km = f"កំពុងរួមបញ្ចូលសម្លេងរោងភាពយន្ត & Render វីដេអូ HD ({pct}%)..."
+
         job.progress = 95
-        job.status_label_km = "កំពុងរួមបញ្ចូលសម្លេងរោងភាពយន្ត & Render វីដេអូ HD..."
+        job.status_label_km = "កំពុងរួមបញ្ចូលសម្លេងរោងភាពយន្ត & Render វីដេអូ HD (95%)..."
         master_cinema_audio_and_mux(
             video_path=job.input_path,
             voice_bus_wav=voice_bus_wav,
@@ -474,6 +479,7 @@ def _run_pipeline(job: DubbingJob) -> None:
             keep_bgm=job.keep_bgm,
             bgm_volume=job.bgm_volume,
             output_video_path=out_path,
+            progress_cb=on_mux_progress,
         )
         if job.cancelled:
             job.status = "cancelled"

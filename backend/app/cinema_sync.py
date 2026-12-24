@@ -733,14 +733,14 @@ def master_cinema_audio_and_mux(
     keep_bgm: bool,
     bgm_volume: float,
     output_video_path: Path,
+    progress_cb: Optional[Callable[[int], None]] = None,
 ) -> None:
     """
-    Professional Cinema Mastering (low-memory 30s chunk streaming for 512MB cloud RAM):
+    Professional Cinema Mastering (zero-temp-file 30s chunk pipe to FFmpeg for 512MB RAM):
     - Smooth sidechain auto-ducking of BGM/SFX during dialogue
-    - Cinema Vocal EQ (80Hz HPF + 3kHz presence)
+    - Cinema Vocal EQ + compressor + limiter
     - Lossless video stream copy (-c:v copy)
     """
-    raw_mix_wav = voice_bus_wav.parent / "cinema_mix_raw.wav"
     has_bgm = bool(keep_bgm and bgm_sfx_wav and bgm_sfx_wav.exists())
     base_gain = float(np.clip(bgm_volume, 0.0, 1.0))
     idle_gain = min(0.85, base_gain * 1.15)
@@ -748,74 +748,99 @@ def master_cinema_audio_and_mux(
 
     with sf.SoundFile(str(voice_bus_wav), "r") as vf:
         sr = vf.samplerate
-        total_samples = len(vf)
+        total_samples = max(1, len(vf))
         chunk_frames = sr * 30  # 30-second chunks (~11 MB peak RAM)
+
+        proc = subprocess.Popen(
+            [
+                settings.FFMPEG_BIN,
+                "-y",
+                "-threads",
+                "1",
+                "-i",
+                str(video_path),
+                "-f",
+                "s16le",
+                "-ar",
+                str(sr),
+                "-ac",
+                "2",
+                "-i",
+                "pipe:0",
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-c:v",
+                "copy",
+                "-af",
+                "highpass=f=75,equalizer=f=3000:t=q:w=1.2:g=2.5,acompressor=threshold=-16dB:ratio=3:attack=8:release=100:makeup=2.5dB,alimiter=limit=0.96",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-shortest",
+                str(output_video_path),
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
 
         bf = sf.SoundFile(str(bgm_sfx_wav), "r") if has_bgm else None
         try:
-            with sf.SoundFile(str(raw_mix_wav), "w", samplerate=sr, channels=2, subtype="PCM_16") as out_f:
-                pos = 0
-                while pos < total_samples:
-                    v_chunk = vf.read(chunk_frames, dtype="float32", always_2d=True)
-                    n = len(v_chunk)
-                    if n == 0:
-                        break
-                    v_chunk *= 1.50  # 150% Khmer dubbed voice presence
+            pos = 0
+            while pos < total_samples:
+                v_chunk = vf.read(chunk_frames, dtype="float32", always_2d=True)
+                n = len(v_chunk)
+                if n == 0:
+                    break
+                v_chunk *= 1.50  # 150% Khmer dubbed voice presence
 
-                    if bf is not None:
-                        b_chunk = bf.read(n, dtype="float32", always_2d=True)
-                        if len(b_chunk) < n:
-                            pad = np.zeros((n - len(b_chunk), 2), dtype="float32")
-                            b_chunk = np.vstack([b_chunk, pad])
+                if bf is not None:
+                    b_chunk = bf.read(n, dtype="float32", always_2d=True)
+                    if len(b_chunk) < n:
+                        pad = np.zeros((n - len(b_chunk), 2), dtype="float32")
+                        b_chunk = np.vstack([b_chunk, pad])
 
-                        env = np.full(n, idle_gain, dtype="float32")
-                        chunk_start = pos
-                        chunk_end = pos + n
-                        for s_ms, e_ms in active_intervals:
-                            s_idx = int((s_ms - 80) * sr / 1000)
-                            e_idx = int((e_ms + 120) * sr / 1000)
-                            if e_idx <= chunk_start or s_idx >= chunk_end:
-                                continue
-                            ls = max(0, s_idx - chunk_start)
-                            le = min(n, e_idx - chunk_start)
-                            env[ls:le] = duck_gain
+                    env = np.full(n, idle_gain, dtype="float32")
+                    chunk_start = pos
+                    chunk_end = pos + n
+                    for s_ms, e_ms in active_intervals:
+                        s_idx = int((s_ms - 80) * sr / 1000)
+                        e_idx = int((e_ms + 120) * sr / 1000)
+                        if e_idx <= chunk_start or s_idx >= chunk_end:
+                            continue
+                        ls = max(0, s_idx - chunk_start)
+                        le = min(n, e_idx - chunk_start)
+                        env[ls:le] = duck_gain
 
-                        mixed = v_chunk + (b_chunk * env[:, None])
-                    else:
-                        mixed = v_chunk
+                    mixed = v_chunk + (b_chunk * env[:, None])
+                else:
+                    mixed = v_chunk
 
-                    mixed = np.tanh(mixed * 0.92)
-                    out_f.write(mixed)
-                    pos += n
+                mixed = np.tanh(mixed * 0.92)
+                pcm_bytes = np.clip(mixed * 32767.0, -32767, 32767).astype("<i2").tobytes()
+                if proc.stdin:
+                    proc.stdin.write(pcm_bytes)
+                pos += n
+                if progress_cb:
+                    progress_cb(min(99, 95 + int((pos / total_samples) * 4)))
         finally:
             if bf is not None:
                 bf.close()
+            if proc.stdin:
+                try:
+                    proc.stdin.close()
+                except Exception:
+                    pass
 
-    # Free tmpfs/disk space before FFmpeg mux on 512MB containers
+        _, stderr_bytes = proc.communicate()
+        if proc.returncode != 0:
+            raise subprocess.CalledProcessError(
+                proc.returncode, "ffmpeg", output=b"", stderr=stderr_bytes
+            )
+
     voice_bus_wav.unlink(missing_ok=True)
     if bgm_sfx_wav:
         bgm_sfx_wav.unlink(missing_ok=True)
-
-    # Fast Cinema EQ + Limiter (5x-10x faster than 2-pass loudnorm on long movies) + lossless video copy
-    run_cmd([
-        settings.FFMPEG_BIN,
-        "-y",
-        "-i",
-        str(video_path),
-        "-i",
-        str(raw_mix_wav),
-        "-map",
-        "0:v:0",
-        "-map",
-        "1:a:0",
-        "-c:v",
-        "copy",
-        "-af",
-        "highpass=f=75,equalizer=f=3000:t=q:w=1.2:g=2.5,acompressor=threshold=-16dB:ratio=3:attack=8:release=100:makeup=2.5dB,alimiter=limit=0.96",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-        "-shortest",
-        str(output_video_path),
-    ])

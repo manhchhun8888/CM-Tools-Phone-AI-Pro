@@ -610,12 +610,13 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
                   key={activeSourceUri}
                   ref={webVideoRef}
                   src={activeSourceUri}
-                  preload="metadata"
+                  preload="auto"
                   controls
                   playsInline
-                  onLoadedData={(e) => {
-                    if (e.currentTarget.duration > 2 && e.currentTarget.currentTime < 0.2) {
-                      e.currentTarget.currentTime = 1.0;
+                  onError={(e) => {
+                    const fallback = api.getOriginalVideoUrl(selectedItem.video_id);
+                    if (e.currentTarget.src !== fallback) {
+                      e.currentTarget.src = fallback;
                     }
                   }}
                   onPlay={() => setIsPlaying(true)}
