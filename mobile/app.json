@@ -1,7 +1,8 @@
 {
   "expo": {
     "name": "CM Tools AI Pro",
-    "slug": "cm-tools-ai-pro",
+    "slug": "cmtoolsaipro",
+    "owner": "manhchhun8888s-team",
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
@@ -58,6 +59,11 @@
           "savePhotosPermission": "អនុញ្ញាតឱ្យរក្សាទុកវីដេអូបញ្ចូលសម្លេងខ្មែរទៅ Gallery។"
         }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "7bcc2de4-cc57-4206-96af-2e3d3392fefe"
+      }
+    }
   }
 }
