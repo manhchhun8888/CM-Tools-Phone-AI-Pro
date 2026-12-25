@@ -162,6 +162,10 @@ export default function App() {
         setUser(saved.user);
 
         if (saved.deviceToken) {
+          // Keep user unlocked immediately if previously activated, then verify in background
+          if (saved.license?.unlocked) {
+            setLicense(saved.license);
+          }
           try {
             const freshLic = await api.checkDeviceKeyStatus();
             setLicense(freshLic);
@@ -174,8 +178,7 @@ export default function App() {
               setLicense(locked);
               api.setToken(saved.token || '');
               await persistSession({ ...saved, deviceToken: undefined, offlineGraceToken: undefined, license: locked });
-            } else {
-              // Network offline: verify short-lived Ed25519 offline grace token using public key
+            } else if (!saved.license?.unlocked) {
               const pub = ENV_PUBLIC_KEY || saved.offlinePublicKey;
               const claims = verifyOfflineGraceToken(saved.offlineGraceToken, pub);
               if (claims) {

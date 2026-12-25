@@ -263,19 +263,46 @@ class ApiClient {
       };
     }
 
-    form.append('files', {
-      uri,
-      name: filename,
-      type: 'video/mp4',
-    } as unknown as Blob);
+    let data: { videos: VideoQueueItem[] };
+    if (onProgress && FileSystem.createUploadTask) {
+      const task = FileSystem.createUploadTask(
+        `${this.baseUrl}/api/videos/upload`,
+        uri,
+        {
+          httpMethod: 'POST',
+          uploadType: FileSystem.FileSystemUploadType.MULTIPART,
+          fieldName: 'files',
+          mimeType: 'video/mp4',
+          headers: this.headers(),
+        },
+        (progress) => {
+          if (progress.totalBytesExpectedToSend > 0) {
+            onProgress(Math.round((progress.totalBytesSent / progress.totalBytesExpectedToSend) * 100));
+          }
+        },
+      );
+      const result = await task.uploadAsync();
+      if (!result || result.status < 200 || result.status >= 300) {
+        throw new Error('Upload failed');
+      }
+      data = JSON.parse(result.body);
+    } else {
+      form.append('files', {
+        uri,
+        name: filename,
+        type: 'video/mp4',
+      } as unknown as Blob);
 
-    const res = await fetch(`${this.baseUrl}/api/videos/upload`, {
-      method: 'POST',
-      headers: this.headers(),
-      body: form,
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || 'Upload failed');
+      const res = await fetch(`${this.baseUrl}/api/videos/upload`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: form,
+      });
+      const parsed = await res.json();
+      if (!res.ok) throw new Error(parsed.detail || 'Upload failed');
+      data = parsed;
+    }
+
     const v = data.videos[0];
     return {
       ...v,

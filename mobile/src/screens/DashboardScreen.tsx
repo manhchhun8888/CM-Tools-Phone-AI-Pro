@@ -16,6 +16,7 @@ import {
 import { ResizeMode, Video } from 'expo-av';
 import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
+import * as FileSystem from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
 import * as MediaLibrary from 'expo-media-library';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -76,6 +77,7 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
   const [isMuted, setIsMuted] = useState(false);
   const [currentSec, setCurrentSec] = useState(0);
   const [uploadingLabel, setUploadingLabel] = useState<string | null>(null);
+  const [uploadPct, setUploadPct] = useState<number>(0);
   const [preparingPrompt, setPreparingPrompt] = useState(false);
   const [srtRawText, setSrtRawText] = useState('');
   const [isDragOverSrt, setIsDragOverSrt] = useState(false);
@@ -91,6 +93,45 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
 
   const selectedItem = queue.find((q) => q.video_id === selectedId) || queue[0] || null;
   const modalItem = queue.find((q) => q.job_id === modalJobId) || null;
+
+  const WORKSPACE_KEY = 'cm_active_workspace_v1';
+
+  useEffect(() => {
+    (async () => {
+      try {
+        let raw: string | null = null;
+        if (Platform.OS === 'web' && typeof window !== 'undefined') {
+          raw = window.localStorage.getItem(WORKSPACE_KEY);
+        } else if (FileSystem.documentDirectory) {
+          const p = `${FileSystem.documentDirectory}${WORKSPACE_KEY}.json`;
+          const info = await FileSystem.getInfoAsync(p);
+          if (info.exists) raw = await FileSystem.readAsStringAsync(p);
+        }
+        if (raw) {
+          const ws = JSON.parse(raw);
+          if (Array.isArray(ws.queue) && ws.queue.length > 0) setQueue(ws.queue);
+          if (ws.selectedId) setSelectedId(ws.selectedId);
+          if (ws.srtFile) setSrtFile(ws.srtFile);
+          if (typeof ws.pastedScript === 'string' && ws.pastedScript) setPastedScript(ws.pastedScript);
+        }
+      } catch {}
+    })();
+  }, []);
+
+  useEffect(() => {
+    const saveWs = async () => {
+      try {
+        const cleanQueue = queue.map(({ localFile: _lf, ...rest }) => rest);
+        const payload = JSON.stringify({ queue: cleanQueue, selectedId, srtFile, pastedScript });
+        if (Platform.OS === 'web' && typeof window !== 'undefined') {
+          window.localStorage.setItem(WORKSPACE_KEY, payload);
+        } else if (FileSystem.documentDirectory) {
+          await FileSystem.writeAsStringAsync(`${FileSystem.documentDirectory}${WORKSPACE_KEY}.json`, payload);
+        }
+      } catch {}
+    };
+    saveWs();
+  }, [queue, selectedId, srtFile, pastedScript]);
 
   useEffect(() => {
     const running = queue.filter((q) => q.status === 'running' || q.status === 'queued');
@@ -208,8 +249,10 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
       const file = list[i];
       const localUrl = URL.createObjectURL(file);
       try {
+        setUploadPct(0);
         setUploadingLabel(`កំពុង Upload "${file.name}" (0%)...`);
         const uploaded = await api.uploadVideo(localUrl, file.name, file, (pct) => {
+          setUploadPct(pct);
           setUploadingLabel(`កំពុង Upload "${file.name}" (${pct}%)...`);
         });
         setQueue((prev) => [...prev, { ...uploaded, localFile: file }]);
@@ -218,6 +261,7 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
         Alert.alert('Upload បរាជ័យ', (e as Error).message);
       } finally {
         setUploadingLabel(null);
+        setUploadPct(0);
       }
     }
   };
@@ -259,14 +303,19 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
       const asset = res.assets[i];
       const fname = asset.fileName || `វីដេអូ ${String(queue.length + i + 1).padStart(2, '0')}.mp4`;
       try {
-        setUploadingLabel(`កំពុង Upload "${fname}"...`);
-        const uploaded = await api.uploadVideo(asset.uri, fname);
+        setUploadPct(0);
+        setUploadingLabel(`កំពុង Upload "${fname}" (0%)...`);
+        const uploaded = await api.uploadVideo(asset.uri, fname, undefined, (pct) => {
+          setUploadPct(pct);
+          setUploadingLabel(`កំពុង Upload "${fname}" (${pct}%)...`);
+        });
         setQueue((prev) => [...prev, uploaded]);
         setSelectedId((cur) => cur || uploaded.video_id);
       } catch (e) {
         Alert.alert('Upload បរាជ័យ', (e as Error).message);
       } finally {
         setUploadingLabel(null);
+        setUploadPct(0);
       }
     }
   };
@@ -520,7 +569,14 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
     setQueue((prev) => prev.map((q) => (q.video_id === videoId ? { ...q, mode } : q)));
   };
 
-  const handleClearAll = () => {
+  const handleClearAll = async () => {
+    const activeJobs = queue.filter((q) => (q.status === 'running' || q.status === 'queued') && q.job_id);
+    for (const q of activeJobs) {
+      if (q.job_id) api.cancelJob(q.job_id).catch(() => {});
+    }
+    setModalJobId(null);
+    setUploadingLabel(null);
+    setUploadPct(0);
     setQueue([]);
     setSelectedId(null);
     setSrtFile(null);
@@ -529,6 +585,13 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
     setExportToast(null);
     setIsPlaying(false);
     setCurrentSec(0);
+    try {
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.localStorage.removeItem(WORKSPACE_KEY);
+      } else if (FileSystem.documentDirectory) {
+        await FileSystem.deleteAsync(`${FileSystem.documentDirectory}${WORKSPACE_KEY}.json`, { idempotent: true });
+      }
+    } catch {}
   };
 
   const activeSourceUri =
@@ -590,9 +653,19 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
 
       {/* Live Upload / Processing Banner */}
       {uploadingLabel && (
-        <View style={styles.loadingBanner}>
-          <ActivityIndicator size="small" color={COLORS.cyan} />
-          <Text style={styles.loadingBannerText}>{uploadingLabel}</Text>
+        <View style={[styles.loadingBanner, { flexDirection: 'column', alignItems: 'stretch', gap: 6 }]}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <ActivityIndicator size="small" color={COLORS.cyan} />
+            <Text style={[styles.loadingBannerText, { flex: 1 }]}>{uploadingLabel}</Text>
+            {uploadPct > 0 && (
+              <Text style={{ color: COLORS.cyan, fontSize: 13, fontWeight: '800' }}>{uploadPct}%</Text>
+            )}
+          </View>
+          {uploadPct > 0 && (
+            <View style={{ height: 5, borderRadius: 4, backgroundColor: 'rgba(148,163,184,0.2)', overflow: 'hidden' }}>
+              <View style={{ width: `${uploadPct}%`, height: '100%', backgroundColor: COLORS.cyan }} />
+            </View>
+          )}
         </View>
       )}
 
@@ -632,13 +705,21 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
                 />
               ) : (
                 <Video
+                  key={activeSourceUri}
                   ref={videoRef}
                   source={{ uri: activeSourceUri }}
                   style={styles.videoBox}
-                  resizeMode={ResizeMode.COVER}
+                  resizeMode={ResizeMode.CONTAIN}
+                  useNativeControls
                   isMuted={isMuted}
                   shouldPlay={isPlaying}
                   isLooping
+                  onPlaybackStatusUpdate={(st) => {
+                    if (st.isLoaded) {
+                      setCurrentSec((st.positionMillis || 0) / 1000);
+                      setIsPlaying(st.isPlaying);
+                    }
+                  }}
                 />
               )}
 
@@ -851,9 +932,10 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
               }
             }}
             multiline
+            scrollEnabled
             placeholder="Script SRT (M)/(F) ពី Gemini (បើ Copy ហើយត្រឡប់មក App វានឹង Auto ដំណើរការ ឬ Paste នៅទីនេះ)..."
             placeholderTextColor={COLORS.textMuted}
-            style={[styles.promptInput, { minHeight: 72 }]}
+            style={[styles.promptInput, { height: 84, maxHeight: 84 }]}
           />
         </View>
 
@@ -965,13 +1047,20 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
                   <Text style={styles.pillText}>សម្លេង ប្រុស/ស្រី (M)/(F)</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
-                  style={[styles.pill, { backgroundColor: item.mode === 'narrator' ? COLORS.amber : '#451A03' }]}
+                  style={[
+                    styles.pill,
+                    {
+                      backgroundColor: item.mode === 'narrator' ? '#D97706' : '#78350F',
+                      borderWidth: 1,
+                      borderColor: item.mode === 'narrator' ? '#FBBF24' : '#B45309',
+                    },
+                  ]}
                   onPress={() => setItemMode(item.video_id, 'narrator')}
                 >
                   <Sparkles size={13} color="#FFF" />
                   <Text style={styles.pillText}>សម្លេង សម្រាយ</Text>
                 </TouchableOpacity>
-                <View style={[styles.pill, { backgroundColor: '#065F46' }]}>
+                <View style={[styles.pill, { backgroundColor: '#059669' }]}>
                   <Text style={styles.pillText}>{item.status === 'completed' ? 'រួចរាល់ 100%' : `${item.progress}%`}</Text>
                 </View>
               </View>

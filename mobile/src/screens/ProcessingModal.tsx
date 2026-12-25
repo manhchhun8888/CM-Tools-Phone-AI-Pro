@@ -31,20 +31,24 @@ export const ProcessingModal: React.FC<Props> = ({ visible, item, onClose, onCan
   const [displayPct, setDisplayPct] = useState(serverPct);
 
   useEffect(() => {
+    setDisplayPct(item?.progress || 0);
+  }, [visible, item?.job_id]);
+
+  useEffect(() => {
     if (!visible || !item) return;
     if (serverPct >= 100 || item.status === 'completed') {
       setDisplayPct(100);
       return;
     }
-    if (serverPct === 0) {
-      setDisplayPct(0);
+    if (serverPct <= 5) {
+      setDisplayPct(serverPct);
       return;
     }
     if (displayPct < serverPct) {
       const t = setTimeout(() => setDisplayPct((p) => Math.min(serverPct, p + 1)), 45);
       return () => clearTimeout(t);
     }
-    if (item.status === 'running' && displayPct < Math.min(98, serverPct + 6)) {
+    if (item.status === 'running' && displayPct < Math.min(98, serverPct + 4)) {
       const t = setTimeout(() => setDisplayPct((p) => p + 1), 1600);
       return () => clearTimeout(t);
     }
@@ -52,7 +56,7 @@ export const ProcessingModal: React.FC<Props> = ({ visible, item, onClose, onCan
 
   if (!item) return null;
 
-  const pct = displayPct;
+  const pct = item.status === 'completed' ? 100 : Math.min(99, displayPct);
   const radius = 64;
   const circumference = 2 * Math.PI * radius;
   const strokeDashoffset = circumference - (circumference * pct) / 100;
@@ -275,17 +279,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: RADIUS.md,
-    backgroundColor: COLORS.card,
+    backgroundColor: '#1E293B',
     borderWidth: 1,
-    borderColor: COLORS.cardBorder,
+    borderColor: '#475569',
   },
   modePillActiveViolet: {
     backgroundColor: COLORS.violet,
-    borderColor: COLORS.violet,
+    borderColor: '#A78BFA',
   },
   modePillActiveAmber: {
-    backgroundColor: COLORS.amber,
-    borderColor: COLORS.amber,
+    backgroundColor: '#D97706',
+    borderColor: '#FBBF24',
   },
   modePillText: {
     color: '#FFF',
