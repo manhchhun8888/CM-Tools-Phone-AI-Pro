@@ -822,7 +822,10 @@ def master_cinema_audio_and_mux(
                 mixed = np.tanh(mixed * 0.92)
                 pcm_bytes = np.clip(mixed * 32767.0, -32767, 32767).astype("<i2").tobytes()
                 if proc.stdin:
-                    proc.stdin.write(pcm_bytes)
+                    try:
+                        proc.stdin.write(pcm_bytes)
+                    except BrokenPipeError:
+                        break
                 pos += n
                 if progress_cb:
                     progress_cb(min(99, 95 + int((pos / total_samples) * 4)))
@@ -831,9 +834,11 @@ def master_cinema_audio_and_mux(
                 bf.close()
             if proc.stdin:
                 try:
+                    proc.stdin.flush()
                     proc.stdin.close()
                 except Exception:
                     pass
+                proc.stdin = None
 
         _, stderr_bytes = proc.communicate()
         if proc.returncode != 0:
