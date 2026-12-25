@@ -8,6 +8,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "export:web": "npx expo export --platform web && node scripts/postexport-pwa.js",
+    "build:apk": "npx eas-cli build --platform android --profile preview",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

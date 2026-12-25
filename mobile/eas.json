@@ -11,10 +11,18 @@
       "distribution": "internal",
       "android": {
         "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://cm-tools-phone-ai-pro.onrender.com",
+        "EXPO_PUBLIC_OFFLINE_PUBLIC_KEY": "ocpY+CcVN/soOkKkH3VJnS578dzm9/L44PJap0pPeig="
       }
     },
     "production": {
       "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://cm-tools-phone-ai-pro.onrender.com",
+        "EXPO_PUBLIC_OFFLINE_PUBLIC_KEY": "ocpY+CcVN/soOkKkH3VJnS578dzm9/L44PJap0pPeig="
+      },
       "ios": {
         "resourceClass": "m-medium"
       },
