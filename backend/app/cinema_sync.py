@@ -488,17 +488,17 @@ async def _synthesize_edge_tts(text: str, voice: str, out_mp3: Path, rate: str =
         shutil.copy2(cached, out_mp3)
         return True
 
-    delays = [0.2, 0.6]
+    delays = [0.25, 0.7, 1.5]
     for attempt, delay in enumerate(delays):
-        use_rate = rate if attempt == 0 else "+0%"
+        use_rate = rate if attempt < 2 else "+0%"
         try:
             communicate = edge_tts.Communicate(text=text, voice=voice, rate=use_rate)
-            await asyncio.wait_for(communicate.save(str(out_mp3)), timeout=6.0)
+            await asyncio.wait_for(communicate.save(str(out_mp3)), timeout=9.0)
             if out_mp3.exists() and out_mp3.stat().st_size > 100:
                 shutil.copy2(out_mp3, cached)
                 return True
         except Exception:
-            await asyncio.sleep(delay + random.uniform(0.05, 0.15))
+            await asyncio.sleep(delay + random.uniform(0.05, 0.18))
 
     return False
 
@@ -677,7 +677,7 @@ def build_zero_drift_dubbed_track(
     total = max(1, len(valid_segs))
 
     async def _run_all() -> None:
-        sem = asyncio.Semaphore(3)
+        sem = asyncio.Semaphore(4)
         completed_count = 0
         batch_size = 18
         for idx in range(0, len(valid_segs), batch_size):

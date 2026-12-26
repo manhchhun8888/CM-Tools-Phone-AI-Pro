@@ -94,6 +94,7 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
   const selectedItem = queue.find((q) => q.video_id === selectedId) || queue[0] || null;
   const modalItem = queue.find((q) => q.job_id === modalJobId) || null;
 
+  const [workspaceLoaded, setWorkspaceLoaded] = useState(false);
   const WORKSPACE_KEY = 'cm_active_workspace_v1';
 
   useEffect(() => {
@@ -109,20 +110,39 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
         }
         if (raw) {
           const ws = JSON.parse(raw);
-          if (Array.isArray(ws.queue) && ws.queue.length > 0) setQueue(ws.queue);
+          if (Array.isArray(ws.queue) && ws.queue.length > 0) {
+            setQueue(ws.queue);
+          }
           if (ws.selectedId) setSelectedId(ws.selectedId);
           if (ws.srtFile) setSrtFile(ws.srtFile);
           if (typeof ws.pastedScript === 'string' && ws.pastedScript) setPastedScript(ws.pastedScript);
+          if (typeof ws.keepBgm === 'boolean') setKeepBgm(ws.keepBgm);
+          if (typeof ws.bgmVolume === 'number') setBgmVolume(ws.bgmVolume);
+          if (ws.sourceMode === 'auto_video' || ws.sourceMode === 'srt_translate') {
+            setSourceMode(ws.sourceMode);
+          }
+          if (ws.modalJobId) setModalJobId(ws.modalJobId);
         }
       } catch {}
+      setWorkspaceLoaded(true);
     })();
   }, []);
 
   useEffect(() => {
+    if (!workspaceLoaded) return;
     const saveWs = async () => {
       try {
         const cleanQueue = queue.map(({ localFile: _lf, ...rest }) => rest);
-        const payload = JSON.stringify({ queue: cleanQueue, selectedId, srtFile, pastedScript });
+        const payload = JSON.stringify({
+          queue: cleanQueue,
+          selectedId,
+          srtFile,
+          pastedScript,
+          keepBgm,
+          bgmVolume,
+          sourceMode,
+          modalJobId,
+        });
         if (Platform.OS === 'web' && typeof window !== 'undefined') {
           window.localStorage.setItem(WORKSPACE_KEY, payload);
         } else if (FileSystem.documentDirectory) {
@@ -131,14 +151,14 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
       } catch {}
     };
     saveWs();
-  }, [queue, selectedId, srtFile, pastedScript]);
+  }, [workspaceLoaded, queue, selectedId, srtFile, pastedScript, keepBgm, bgmVolume, sourceMode, modalJobId]);
 
   useEffect(() => {
     const running = queue.filter((q) => q.status === 'running' || q.status === 'queued');
     if (running.length === 0) return;
 
     let missCount = 0;
-    const timer = setInterval(async () => {
+    const pollNow = async () => {
       for (const item of running) {
         if (!item.job_id) continue;
         try {
@@ -146,8 +166,13 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
           missCount = 0;
           let dubbedLocalUri = item.dubbedLocalUri;
           if (st.status === 'completed' && !dubbedLocalUri) {
-            dubbedLocalUri = await api.downloadDubbedVideo(item.job_id, item.name);
-            setPreviewDubbed(true);
+            try {
+              dubbedLocalUri = await api.downloadDubbedVideo(item.job_id, item.name);
+              setPreviewDubbed(true);
+            } catch {
+              // Keep polling next tick until dubbed video file is downloaded
+              continue;
+            }
             if (st.srt_preview) setPastedScript(st.srt_preview);
             setTimeout(() => {
               setModalJobId((cur) => (cur === item.job_id ? null : cur));
@@ -172,7 +197,7 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
           const msg = (err as Error)?.message || '';
           if (msg.includes('404') || msg.includes('រកមិនឃើញ')) {
             missCount += 1;
-            if (missCount >= 3) {
+            if (missCount >= 5) {
               setQueue((prev) =>
                 prev.map((q) =>
                   q.video_id === item.video_id
@@ -189,9 +214,17 @@ export const DashboardScreen: React.FC<Props> = ({ license, onSignOut }) => {
           }
         }
       }
-    }, 1000);
+    };
 
-    return () => clearInterval(timer);
+    const timer = setInterval(pollNow, 1000);
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') pollNow();
+    });
+
+    return () => {
+      clearInterval(timer);
+      sub.remove();
+    };
   }, [queue]);
 
   // Auto-detect (M)/(F) SRT script from Clipboard when returning from gemini.google.com

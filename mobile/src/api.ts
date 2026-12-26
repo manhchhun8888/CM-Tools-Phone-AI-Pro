@@ -533,20 +533,36 @@ class ApiClient {
 
   async downloadDubbedVideo(jobId: string, filename: string): Promise<string> {
     if (Platform.OS === 'web') {
-      const res = await fetch(`${this.baseUrl}/api/dubbing/download/${jobId}`, {
+      const res = await this.fetchWithWakeup(`${this.baseUrl}/api/dubbing/download/${jobId}`, {
         headers: this.headers(),
       });
-      if (!res.ok) throw new Error('Download failed');
+      if (!res.ok) throw new Error(`Download failed (${res.status})`);
       const blob = await res.blob();
+      if (!blob || blob.size < 1024) throw new Error('Downloaded video is empty');
       return URL.createObjectURL(blob);
     }
-    const target = `${FileSystem.documentDirectory}${jobId}_${filename.replace(/\s+/g, '_')}`;
-    const result = await FileSystem.downloadAsync(
-      `${this.baseUrl}/api/dubbing/download/${jobId}`,
-      target,
-      { headers: this.headers() },
-    );
-    return result.uri;
+    const target = `${FileSystem.documentDirectory}${jobId}_${filename.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+    let lastErr: unknown;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const result = await FileSystem.downloadAsync(
+          `${this.baseUrl}/api/dubbing/download/${jobId}`,
+          target,
+          { headers: this.headers() },
+        );
+        if (result.status >= 200 && result.status < 300) {
+          const info = await FileSystem.getInfoAsync(result.uri);
+          if (info.exists && (!('size' in info) || (info.size ?? 0) > 1024)) {
+            return result.uri;
+          }
+        }
+        lastErr = new Error(`Download status ${result.status}`);
+      } catch (e) {
+        lastErr = e;
+      }
+      await new Promise((r) => setTimeout(r, 1200));
+    }
+    throw (lastErr instanceof Error ? lastErr : new Error('Download failed'));
   }
 
   async downloadDubbedSrt(jobId: string): Promise<string> {
